@@ -113,7 +113,7 @@ What this brings in practice:
   the face is real. It compares frames with the IR emitter on and off: a real face shows 3-D
   relief (the nose sends back far more IR than the cheeks), a print is flat, and screens
   give off no IR at all. Liveness cannot be switched off for logins.
-- **Every login point.** sudo, run0, polkit dialogs (including rbw and other password
+- **Every login point.** sudo, run0, polkit dialogs (including [rbw-enhanced](https://github.com/rylos/rbw) and other password
   managers that unlock through polkit), lock screens, display managers and the console.
   The camera lives in the daemon, so it works even inside polkit's sandboxed helper:
   no `PrivateDevices=no` drop-in, no system hacks.
