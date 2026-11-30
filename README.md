@@ -5,7 +5,8 @@
 <p align="center">
 A fast, spoof-resistant replacement for <a href="https://github.com/boltgolt/howdy">Howdy</a>:
 sudo, polkit, run0, lock screens, greeters and the console unlock with your face.<br>
-No Python, no dlib, no OpenCV, no CUDA. One daemon, one PAM module, CPU only.
+Recognition by deep neural networks, run in pure Rust on the CPU.<br>
+No Python, no dlib, no OpenCV, no CUDA. One daemon, one PAM module.
 </p>
 
 <p align="center">
@@ -19,6 +20,7 @@ No Python, no dlib, no OpenCV, no CUDA. One daemon, one PAM module, CPU only.
 <p align="center">
   <a href="#install"><b>Install</b></a> ·
   <a href="#why-ryface"><b>Why</b></a> ·
+  <a href="#neural-face-recognition"><b>Neural recognition</b></a> ·
   <a href="#coming-from-howdy"><b>From Howdy</b></a> ·
   <a href="#how-it-works"><b>How it works</b></a> ·
   <a href="docs/"><b>Docs</b></a>
@@ -46,8 +48,51 @@ still works as always.
 build. While running, the daemon uses about 85 MB of its own memory, mostly the two neural
 networks.</sub>
 
+## Neural face recognition
+
+ryface recognises faces the way modern phones and Windows Hello do: with deep
+convolutional neural networks trained for faces, not with hand-written rules. Every
+camera frame goes through four steps, all on the CPU, inside the daemon:
+
+1. **Find the face.** [YuNet](https://link.springer.com/article/10.1007/s11633-023-1423-y),
+   a tiny neural detector built for millisecond speed, finds every face in the frame and
+   five landmarks on each: eyes, nose tip, mouth corners. It needs no frontal pose or even
+   lighting, and it ignores faces in the background.
+2. **Straighten it.** The five landmarks are mapped onto a reference face with a
+   similarity transform (rotation, scale, shift), so a tilted or off-centre head becomes
+   the same upright 112×112 crop every time.
+3. **Turn it into numbers.** [SFace](https://arxiv.org/abs/2205.12010), a MobileFaceNet
+   network trained with the *Sigmoid-Constrained Hypersphere Loss*, turns the crop into a
+   **128-number face embedding**: a point on a sphere where pictures of the same person land
+   close together and different people land far apart, whatever the expression, glasses or
+   stubble. Its reference accuracy in the OpenCV Zoo evaluation is **99.40 %**.
+4. **Compare and decide.** The embedding is compared with your enrolled ones by cosine
+   similarity. A login needs several matching frames in a row, each also passing the IR
+   liveness check, so one lucky frame is never enough.
+
+What this brings in practice:
+
+- **Robust.** Glasses, a beard, a new haircut, a different angle or dim light do not stop
+  it: the network learned what stays the same in a face. The pose-guided enrolment adds
+  views from slightly left, right, up and down.
+- **Works on IR.** Trained on ordinary photos, the embeddings still separate people well in
+  infrared. Measured on the maintainer's IR camera: **0.88–0.95** similarity for the
+  enrolled user, against a default threshold of 0.50.
+- **Fast without a GPU.** 17 ms to detect, 41 ms to embed, on a 2017 desktop CPU. No CUDA,
+  no driver, no GPU memory.
+- **Built in, verified, private.** Both networks (about 39 MB) are compiled into the daemon,
+  checked by SHA-256 at build time and run by [tract](https://github.com/sonos/tract), a
+  pure-Rust inference engine. Nothing is downloaded at install or run time, and no picture
+  or embedding ever leaves the machine.
+- **Permissive licenses.** YuNet is MIT and SFace is Apache-2.0, so ryface stays usable by
+  anyone, companies included. Models with non-commercial licenses (InsightFace and others)
+  were left out on purpose.
+
 ## Why ryface
 
+- **Neural recognition.** Deep networks find, align and identify your face, robust to
+  glasses, beard, angle and dim light, in tens of milliseconds on the CPU
+  ([details](#neural-face-recognition)).
 - **Nothing to break.** No Python, dlib, OpenCV, CUDA or ML system libraries. The neural
   networks are embedded in the daemon and pinned by SHA-256, and inference is pure Rust
   ([tract](https://github.com/sonos/tract)). A distribution update can no longer break
@@ -81,6 +126,8 @@ networks.</sub>
 | | Howdy | ryface |
 |---|---|---|
 | Language and stack | Python, dlib, OpenCV, optional CUDA | Rust, models embedded, CPU only |
+| Face detection | dlib HOG by default (hand-made features), CNN only with CUDA to be fast | YuNet neural network, 17 ms on the CPU |
+| Face recognition | dlib ResNet, 128-d (2017) | SFace MobileFaceNet, 128-d, landmark-aligned |
 | Breaks after system updates | often (`python-dlib`, OpenCV, Python versions) | no system ML libraries to break |
 | Photo or phone screen | depends on setup | refused: IR liveness always on |
 | polkit sandbox (`polkit-agent-helper@`) | needs a systemd drop-in | works unchanged |
