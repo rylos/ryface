@@ -1203,7 +1203,7 @@ dependencies = [
 
 [[package]]
 name = "pam_ryface"
-version = "0.8.2"
+version = "0.8.3"
 dependencies = [
  "libc",
  "nonstick",
@@ -1505,7 +1505,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "ryface"
-version = "0.8.2"
+version = "0.8.3"
 dependencies = [
  "clap",
  "clap_complete",
@@ -1523,7 +1523,7 @@ dependencies = [
 
 [[package]]
 name = "ryface-camera"
-version = "0.8.2"
+version = "0.8.3"
 dependencies = [
  "libc",
  "serde",
@@ -1533,7 +1533,7 @@ dependencies = [
 
 [[package]]
 name = "ryface-core"
-version = "0.8.2"
+version = "0.8.3"
 dependencies = [
  "chacha20poly1305",
  "getrandom 0.3.4",
@@ -1548,14 +1548,14 @@ dependencies = [
 
 [[package]]
 name = "ryface-models"
-version = "0.8.2"
+version = "0.8.3"
 dependencies = [
  "sha2",
 ]
 
 [[package]]
 name = "ryface-proto"
-version = "0.8.2"
+version = "0.8.3"
 dependencies = [
  "serde",
  "serde_json",
@@ -1563,7 +1563,7 @@ dependencies = [
 
 [[package]]
 name = "ryface-vision"
-version = "0.8.2"
+version = "0.8.3"
 dependencies = [
  "ryface-models",
  "thiserror",
@@ -1573,7 +1573,7 @@ dependencies = [
 
 [[package]]
 name = "ryfaced"
-version = "0.8.2"
+version = "0.8.3"
 dependencies = [
  "async-io",
  "blocking",
@@ -2324,7 +2324,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.8.2"
+version = "0.8.3"
 
 [[package]]
 name = "zbus"

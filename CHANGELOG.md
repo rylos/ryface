@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.3 — 2026-11-30
 
 - `ryface enroll` draws a schematic face that turns toward the pose asked for (with an
   arrow, mirror view), so the user sees where to move the head without reading.
