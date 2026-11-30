@@ -3,6 +3,7 @@
 
 mod canvas;
 mod encode;
+pub mod face;
 
 pub use canvas::{Canvas, Rgb};
 pub use encode::{Protocol, detect_protocol, encode};

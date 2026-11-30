@@ -89,23 +89,29 @@ impl Client {
         self.call("RemoveTemplates", &(user, id))
     }
 
-    /// Enrols, calling `progress(hint, done, total)` for each progress signal.
+    /// Enrols, calling `progress(hint, pose, done, total)` for each progress signal.
     pub fn enroll(
         &self,
         user: &str,
         label: &str,
         calibrate: bool,
-        progress: impl Fn(&str, u32, u32) + Send + 'static,
+        progress: impl Fn(&str, &str, u32, u32) + Send + 'static,
     ) -> Result<String, Failure> {
         let proxy = zbus::blocking::Proxy::new(&self.conn, BUS_NAME, OBJECT_PATH, INTERFACE)
             .map_err(map_err)?;
         let signals = proxy.receive_signal("EnrollProgress").map_err(map_err)?;
         std::thread::spawn(move || {
             for m in signals {
-                if let Ok((_u, hint, done, total)) =
-                    m.body().deserialize::<(String, String, u32, u32)>()
+                let body = m.body();
+                if let Ok((_u, hint, done, total, pose)) =
+                    body.deserialize::<(String, String, u32, u32, String)>()
                 {
-                    progress(&hint, done, total);
+                    progress(&hint, &pose, done, total);
+                } else if let Ok((_u, hint, done, total)) =
+                    body.deserialize::<(String, String, u32, u32)>()
+                {
+                    // daemon older than 0.8.3
+                    progress(&hint, "", done, total);
                 }
             }
         });

@@ -213,7 +213,7 @@ impl State {
         cam: &mut Camera,
         engine: &Engine,
         camera_name: &str,
-        progress: &dyn Fn(&str, u32, u32),
+        progress: &dyn Fn(&str, &str, u32, u32),
         total: u32,
     ) -> Result<Limits, String> {
         const WANT: usize = 12;
@@ -232,6 +232,7 @@ impl State {
         let deadline = Instant::now() + Duration::from_secs(10);
         progress(
             "calibrating: sit as you usually do and look at the camera",
+            "center",
             0,
             total,
         );
@@ -442,7 +443,7 @@ impl State {
         uid: u32,
         label: &str,
         calibrate: bool,
-        progress: &dyn Fn(&str, u32, u32),
+        progress: &dyn Fn(&str, &str, u32, u32),
     ) -> Result<TemplateSet, String> {
         #[derive(Clone, Copy, PartialEq)]
         enum Pose {
@@ -537,6 +538,15 @@ impl State {
                 Some(Pose::Down) => "tilt your head slightly down",
                 None => "hold still (checking liveness)",
             };
+            // Machine-readable pose for clients that draw it (`ryface enroll` shows a face).
+            let mut pose_name = match want {
+                Some(Pose::Center) => "center",
+                Some(Pose::Left) => "left",
+                Some(Pose::Right) => "right",
+                Some(Pose::Up) => "up",
+                Some(Pose::Down) => "down",
+                None => "hold",
+            };
             let mut hint = match o.reject {
                 Some(r) => format!("{} — {instruction}", r.hint()),
                 None => instruction.to_string(),
@@ -565,10 +575,11 @@ impl State {
                     step_started = Instant::now();
                     took = true;
                     hint = "ok".into();
+                    pose_name = "ok";
                 }
             }
             if hint != last_hint || took {
-                progress(&hint, (step as u32).min(total), total);
+                progress(&hint, pose_name, (step as u32).min(total), total);
                 last_hint = hint;
             }
         }

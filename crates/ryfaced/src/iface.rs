@@ -140,9 +140,10 @@ impl Face1 {
         let name = call.target.name.clone();
         let emitter = emitter.to_owned();
         let res = unblock(move || {
-            st.enroll(uid, &label, calibrate, &|hint, done, total| {
-                let _ =
-                    async_io::block_on(Face1::enroll_progress(&emitter, &name, hint, done, total));
+            st.enroll(uid, &label, calibrate, &|hint, pose, done, total| {
+                let _ = async_io::block_on(Face1::enroll_progress(
+                    &emitter, &name, hint, done, total, pose,
+                ));
             })
         })
         .await;
@@ -306,7 +307,9 @@ impl Face1 {
         })))
     }
 
-    /// Progress of an enrolment: hint for the user, samples captured, samples needed.
+    /// Progress of an enrolment: hint for the user, samples captured, samples needed, and
+    /// the pose asked for: `center`, `left`, `right`, `up`, `down` (the user's own left and
+    /// right), `hold` (liveness check) or `ok` (sample taken).
     #[zbus(signal)]
     async fn enroll_progress(
         emitter: &SignalEmitter<'_>,
@@ -314,6 +317,7 @@ impl Face1 {
         hint: &str,
         done: u32,
         total: u32,
+        pose: &str,
     ) -> zbus::Result<()>;
 }
 
