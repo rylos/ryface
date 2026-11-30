@@ -1,104 +1,234 @@
-# ryface
+<h1 align="center">ryface</h1>
 
-Face authentication for Linux, written in Rust. A Windows Hello–style replacement for
-[Howdy](https://github.com/boltgolt/howdy): a small daemon owns the IR camera, a thin PAM
-module asks it "is this the user, and is it a real face?", and every login point
-(sudo, polkit dialogs, run0, lock screens, greeters, console) gets the same fast,
-spoof-resistant face unlock. Your password always keeps working.
+<h3 align="center">Windows Hello–style face login for Linux, in pure Rust.</h3>
 
-- **Nothing to break.** No Python, dlib, OpenCV, CUDA or system ML libraries: one Rust
-  daemon with the models embedded (pinned by SHA-256). A distribution update cannot break
-  your login the way `python-dlib` + `libjxl` updates break Howdy.
-- **A photo never unlocks.** IR camera required by default. The daemon uses the camera's
-  emitter: on a real face the lit/unlit ratio shows 3-D relief (the nose returns far more
-  IR than the cheeks), on a print it is flat because the printed texture cancels out, and
-  screens emit no IR at all. Liveness cannot be switched off for logins.
-- **Works where Howdy struggles.** The camera lives in the daemon, so authentication also
-  works inside polkit's sandboxed helper (no `PrivateDevices=no` drop-in), never feeds
-  `pam_faillock` (no password is consumed), and refuses SSH sessions by design.
-- **Standard everywhere.** Standard interfaces only (V4L2, PAM, D-Bus, polkit, logind or
-  elogind). Installing never edits PAM; the daemon sandboxes itself (Landlock + seccomp)
-  with or without systemd. CI installs it on Arch, Debian, Ubuntu, Fedora, openSUSE,
-  Alpine and Void.
-- **A real CLI.** Every command has `--json`, stable exit codes, completions and man pages;
-  the D-Bus API is documented, so GUIs can be built on top.
+<p align="center">
+A fast, spoof-resistant replacement for <a href="https://github.com/boltgolt/howdy">Howdy</a>:
+sudo, polkit, run0, lock screens, greeters and the console unlock with your face.<br>
+No Python, no dlib, no OpenCV, no CUDA. One daemon, one PAM module, CPU only.
+</p>
 
-Status: **phase 1, usable on the maintainer's machines; not yet released.**
-Progress and measurements: [docs/phase1/progress.md](docs/phase1/progress.md).
+<p align="center">
+  <a href="https://github.com/rylos/ryface/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/rylos/ryface/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="#license"><img alt="License: MIT OR Apache-2.0" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue"></a>
+  <img alt="Rust" src="https://img.shields.io/badge/Rust-2024-orange">
+  <img alt="Linux" src="https://img.shields.io/badge/Linux-any%20distro-333">
+  <img alt="Status: alpha" src="https://img.shields.io/badge/status-alpha-yellow">
+</p>
+
+<p align="center">
+  <a href="#install"><b>Install</b></a> ·
+  <a href="#why-ryface"><b>Why</b></a> ·
+  <a href="#coming-from-howdy"><b>From Howdy</b></a> ·
+  <a href="#how-it-works"><b>How it works</b></a> ·
+  <a href="docs/"><b>Docs</b></a>
+</p>
+
+Look at the IR camera, and `sudo`, the polkit dialog or the lock screen opens in well
+under a second. Look away, hold up a photo or a phone, and nothing happens: your password
+still works as always.
+
+> [!NOTE]
+> **Alpha.** ryface runs daily on the maintainer's machines and replaces Howdy there, but
+> it has no release yet. Keep a password login at hand while you try it.
+
+## Fast, measured
+
+| | |
+|---|---|
+| **Unlock** | **0.26–1.0 s** from camera on to decision, liveness check included |
+| **Per frame** | face detection **17 ms**, face embedding **41 ms**, on the CPU, no GPU |
+| **Camera start** | first frame in **~320 ms**, then a steady 30 fps |
+| **Idle cost** | **zero**: the daemon is started on demand by D-Bus and exits after 60 s idle |
+| **Dependencies at run time** | libc, libpam, D-Bus, polkit. Nothing else |
+
+<sub>Measured on an AMD Ryzen 7 1800X (2017) with a 480×360 IR camera at 30 fps, release
+build. While running, the daemon uses about 85 MB of its own memory, mostly the two neural
+networks.</sub>
+
+## Why ryface
+
+- **Nothing to break.** No Python, dlib, OpenCV, CUDA or ML system libraries. The neural
+  networks are embedded in the daemon and pinned by SHA-256, and inference is pure Rust
+  ([tract](https://github.com/sonos/tract)). A distribution update can no longer break
+  your login, which is what happens to Howdy when `python-dlib` or its dependencies change.
+- **A photo never unlocks.** Like Windows Hello, ryface needs an IR camera and checks that
+  the face is real. It compares frames with the IR emitter on and off: a real face shows 3-D
+  relief (the nose sends back far more IR than the cheeks), a print is flat, and screens
+  give off no IR at all. Liveness cannot be switched off for logins.
+- **Every login point.** sudo, run0, polkit dialogs (including rbw and other password
+  managers that unlock through polkit), lock screens, display managers and the console.
+  The camera lives in the daemon, so it works even inside polkit's sandboxed helper:
+  no `PrivateDevices=no` drop-in, no system hacks.
+- **Safe with PAM.** Installing never edits PAM. `ryface pam enable` adds one marked line,
+  keeps a backup, uses `pam-auth-update` on Debian and Ubuntu, and `pam disable --all` (or
+  uninstalling) removes it. A failed face check never counts against `pam_faillock`, and
+  SSH sessions are refused by design.
+- **Sets itself up.** The first enrolment measures your camera, distance and light and sets
+  the quality limits for you. You turn your head slightly during enrolment, so the model
+  recognises you from more than one angle.
+- **Locked down.** The daemon runs as its own system user, sandboxes itself with Landlock
+  and seccomp (with or without systemd), and stores face models encrypted
+  (ChaCha20-Poly1305), one file per user. Pictures never leave the machine.
+- **Any distro.** Only standard interfaces: V4L2, PAM, D-Bus, polkit, logind or elogind.
+  CI builds, installs and toggles PAM on Arch, Debian, Ubuntu, Fedora, openSUSE, Alpine
+  (musl) and Void.
+- **A real CLI to build on.** Every command takes `--json` and returns stable exit codes,
+  and the D-Bus API is documented. Anyone can build a GUI on top.
+
+## Coming from Howdy
+
+| | Howdy | ryface |
+|---|---|---|
+| Language and stack | Python, dlib, OpenCV, optional CUDA | Rust, models embedded, CPU only |
+| Breaks after system updates | often (`python-dlib`, OpenCV, Python versions) | no system ML libraries to break |
+| Photo or phone screen | depends on setup | refused: IR liveness always on |
+| polkit sandbox (`polkit-agent-helper@`) | needs a systemd drop-in | works unchanged |
+| PAM changes | by hand | `ryface pam enable` / `disable`, with backup |
+| Camera choice | set by hand | IR camera found automatically |
+| Thresholds | by hand | measured at first enrolment, can be changed |
+| Machine-readable output | no | `--json` and stable exit codes |
+
+To switch, install ryface, enrol, run `sudo ryface pam enable …` (the ryface line goes
+above Howdy's), and check with `ryface doctor`. It points out the Howdy lines and the
+polkit drop-in you can remove once you are happy. Howdy's dlib models cannot be imported:
+enrolling again takes about 20 seconds.
 
 ## Install
 
-Arch Linux (development version):
+Arch Linux (development version, from this repository):
 
 ```sh
 git clone https://github.com/rylos/ryface && cd ryface/packaging/arch-git && makepkg -si
 ```
 
-Debian/Ubuntu: `cargo xtask deb` builds `target/deb/ryface_<version>_<arch>.deb`
-(also attached to each CI run). Anything else:
+Debian and Ubuntu: `cargo xtask deb` builds `target/deb/ryface_<version>_<arch>.deb` (also
+attached to each CI run). Any other distribution:
 
 ```sh
 cargo build --release
 sudo cargo xtask install --prefix /usr     # or --destdir for packaging; never edits PAM
 ```
 
-Rust 1.91 or newer is needed to build. Runtime needs only libc, libpam, D-Bus and polkit.
+Building needs Rust 1.91 or newer.
 
 ## Set up
 
 ```sh
-ryface devices                    # cameras found; the IR one is used
-ryface enroll                     # follow the prompts: look straight, then turn slightly
+ryface devices                    # the cameras found; the IR one is used
+ryface enroll                     # sit as usual, look at the camera, then turn slightly
 ryface test                       # live view: face box, similarity, liveness, MATCH
 sudo ryface pam enable sudo polkit-1           # sudo, run0, authentication dialogs
 sudo ryface pam enable system-local-login      # lock screen and console login (Arch layout)
-ryface doctor                     # checks everything, warns about Howdy leftovers
+ryface doctor                     # checks everything, points out Howdy leftovers
 ```
 
-On Debian/Ubuntu `sudo ryface pam enable` uses `pam-auth-update`. Undo everything with
-`sudo ryface pam disable --all`; removing the package does it for you.
+`ryface setup` walks through the same steps interactively. Lock screens that only call PAM
+once you press Enter (Noctalia, swaylock) need an empty Enter to start the camera; in
+Noctalia set `allow_empty_password = true`.
 
-Lock screens that only call PAM when you press Enter (Noctalia, swaylock) need an empty
-Enter to start the camera; Noctalia: `allow_empty_password = true`.
+### Which camera
+
+With `device = "auto"` (the default) the daemon picks the first physical camera that only
+offers greyscale formats. That is how IR cameras show up: colour webcams offer YUYV or MJPG,
+and virtual cameras (v4l2loopback) are skipped. `ryface devices` shows what was found and
+which one is used. To pin a camera:
+
+```sh
+sudo ryface config set camera.device by-path:pci-0000:02:00.0-usb-0:13.2:1.2-video-index0
+```
+
+Use a `by-path:` name when two identical cameras share the same serial number. `by-id:`
+names and `/dev/videoN` paths work too.
+
+### No IR camera
+
+Without an IR camera ryface does not unlock anything: `ryface status` and `ryface doctor`
+say so. The `fallback_rgb = true` setting lets a colour webcam be used for `ryface test` and
+`ryface preview`, but the liveness check needs the IR emitter, so logins with a colour
+webcam always fail. A photo must never be enough.
+
+### More faces, more users
+
+- **Each user enrols themselves** with `ryface enroll`, confirming with their own password
+  (polkit). Root can enrol anyone: `sudo ryface enroll -u alice`.
+- **Each user is matched only against their own models**, stored encrypted in their own
+  file. Your face does not unlock anyone else's account.
+- **Several models per user**, for example with and without glasses:
+  `ryface enroll --label glasses`. `ryface list` shows them, `ryface remove <id>` deletes
+  one, `ryface clear` deletes them all.
 
 ## Commands
 
 | Command | Purpose |
 |---|---|
 | `ryface setup` | guided first run |
-| `ryface enroll [--label L] [--user U]` | add a face model (pose-guided, liveness checked) |
-| `ryface test [--once] [--render kitty\|sixel\|blocks]` | live camera with match and liveness |
+| `ryface enroll [--label L] [-u USER] [--calibrate]` | add a face model (pose-guided, liveness checked) |
+| `ryface test [--once] [--render kitty\|sixel\|blocks]` | live camera with match, liveness and quality |
 | `ryface list` / `remove <id>` / `clear` | manage face models |
-| `ryface devices` / `preview` | cameras and a raw camera view |
+| `ryface devices` / `preview` | cameras, and a raw camera view |
 | `ryface status` / `doctor` | daemon state / installation check |
 | `ryface config show\|get\|set\|edit\|validate` | configuration |
 | `ryface pam status\|enable\|disable` | PAM integration |
 
-`--json` everywhere (NDJSON for streams); exit codes: 0 ok, 1 no match, 2 usage,
-3 spoof, 4 unavailable, 5 daemon unreachable, 6 permission denied, 7 locked out,
-10 internal, 11 not implemented.
+`--json` everywhere (NDJSON for streams). Exit codes: 0 ok, 1 no match, 2 usage, 3 spoof,
+4 unavailable, 5 daemon unreachable, 6 permission denied, 7 locked out, 10 internal,
+11 not implemented.
 
 ## Configuration
 
-Built-in defaults, overridden by `/usr/share/ryface/config.toml`,
-`/etc/ryface/config.toml` and `/etc/ryface/config.d/*.toml`. See
-[data/config.toml](data/config.toml). The daemon picks up changes within a second;
-an invalid file is refused and the previous configuration stays in use.
+Most people never touch it. Layers, each overriding the previous one: built-in defaults,
+`/usr/share/ryface/config.toml` (commented reference), the measurements of the first
+enrolment (`/var/lib/ryface/calibration.toml`), `/etc/ryface/config.toml` and
+`/etc/ryface/config.d/*.toml`. `ryface config set` writes a validated drop-in. The daemon
+picks up changes within a second, and an invalid file is refused while the previous
+configuration stays in use.
 
-## Specification
+Advanced users can tune `auth.threshold` (similarity), `[quality]` (distance, light,
+sharpness, head angle) and `[liveness]`. Similarity and liveness can be made stricter but
+never weaker than the safe minimum: such a configuration is refused.
+`ryface enroll --calibrate` measures again, for example after moving the camera. See
+[data/config.toml](data/config.toml).
+
+## How it works
+
+```
+ sudo / polkit / greeter / lock screen
+        │  PAM
+        ▼
+ pam_ryface.so ──D-Bus (system bus)──▶ ryfaced  (user "ryface", Landlock + seccomp)
+   thin client                           │ IR camera (V4L2, emitter on/off frames)
+   trusts only the real daemon           │ YuNet: face + landmarks
+                                         │ SFace: 128-d face embedding
+                                         │ liveness: IR relief, lit vs unlit
+                                         ▼
+                              encrypted models in /var/lib/ryface
+```
+
+The same split as fprintd: the PAM module never touches the camera or the models, it asks
+the daemon and gets back match, no match, spoof or unavailable. Unavailable (no camera,
+lid closed, remote session, lockout) falls through to the password at once.
+
+## Documentation
 
 | Document | Content |
 |---|---|
-| [docs/phase0/00-context.md](docs/phase0/00-context.md) | Why: what breaks today with Howdy, goals, non-goals, target hardware |
-| [docs/phase0/01-research.md](docs/phase0/01-research.md) | Howdy 3.0, Windows Hello, fprintd, polkit, Rust ecosystem, models and licenses, passkeys |
-| [docs/phase0/02-architecture.md](docs/phase0/02-architecture.md) | Components, pipeline, D-Bus API, storage, PAM module, CLI contract for GUIs, CPU-only compute |
-| [docs/phase0/03-integrations.md](docs/phase0/03-integrations.md) | Every login point and how ryface plugs into it, safe PAM management |
-| [docs/phase0/04-security.md](docs/phase0/04-security.md) | Threat model, liveness, lockout, TPM, privacy |
-| [docs/phase0/05-decisions.md](docs/phase0/05-decisions.md) | Decision register: options, recommendation, status |
-| [docs/phase0/06-roadmap.md](docs/phase0/06-roadmap.md) | Phase 1 milestones and acceptance criteria, later phases |
-| [docs/phase0/07-portability.md](docs/phase0/07-portability.md) | Standards and portability: every distro, no strange system changes |
+| [00-context](docs/phase0/00-context.md) | What breaks with Howdy today, goals, non-goals, target hardware |
+| [01-research](docs/phase0/01-research.md) | Howdy 3.0, Windows Hello, fprintd, polkit, Rust ecosystem, models and licenses |
+| [02-architecture](docs/phase0/02-architecture.md) | Components, pipeline, D-Bus API, storage, PAM module, CLI contract |
+| [03-integrations](docs/phase0/03-integrations.md) | Every login point and how ryface plugs into it |
+| [04-security](docs/phase0/04-security.md) | Threat model, liveness, lockout, privacy |
+| [05-decisions](docs/phase0/05-decisions.md) | Decision register |
+| [06-roadmap](docs/phase0/06-roadmap.md) | Milestones and acceptance criteria |
+| [07-portability](docs/phase0/07-portability.md) | Standards and portability |
+| [progress](docs/phase1/progress.md) | Implementation log and measurements |
 
 ## License
 
-MIT OR Apache-2.0. Embedded models: YuNet (MIT) and SFace (Apache-2.0), see
-[models/MODELS.md](models/MODELS.md).
+**MIT OR Apache-2.0**, at your option. Embedded models: YuNet (MIT) and SFace (Apache-2.0),
+from the OpenCV Zoo; see [models/MODELS.md](models/MODELS.md).
+
+<sub>ryface is an independent project, not affiliated with Howdy, Microsoft or Windows Hello.
+Windows Hello is a trademark of Microsoft Corporation, named here only for comparison.</sub>
+
+<p align="center"><sub>Made in Italy 🇮🇹</sub></p>
