@@ -18,7 +18,7 @@ conflicts=(ryface-git)
 install=ryface.install
 options=(!lto)
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('SKIP')
+sha256sums=('2506adace833f4281baf8a84515e75e0e48154df1c28dce1571f46a1b0903878')
 
 # PORTABLE_CPU (e.g. x86-64-v3) replaces the native CPU flags of makepkg.conf, so one
 # package runs on every machine of that level instead of only on the CPU it was built on.
