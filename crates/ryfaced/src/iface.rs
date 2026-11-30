@@ -334,7 +334,7 @@ impl Face1 {
         if system::polkit_check(conn, &sender, action).await {
             Ok(())
         } else {
-            Err(E::AccessDenied("authentication failed or cancelled".into()))
+            Err(E::AccessDenied("polkit did not authorize this (authentication failed, cancelled, or no polkit agent; see `journalctl -u ryfaced`)".into()))
         }
     }
 }

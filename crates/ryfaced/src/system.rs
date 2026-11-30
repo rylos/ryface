@@ -44,12 +44,27 @@ pub async fn polkit_check(conn: &zbus::Connection, sender: &str, action: &str) -
         )
         .await;
     match reply {
-        Ok(m) => m
+        Ok(m) => match m
             .body()
             .deserialize::<(bool, bool, HashMap<String, String>)>()
-            .map(|(ok, _, _)| ok)
-            .unwrap_or(false),
-        Err(_) => false,
+        {
+            Ok((ok, challenge, details)) => {
+                if !ok {
+                    eprintln!(
+                        "ryfaced: polkit: {action} not authorized for {sender} (challenge={challenge}, {details:?})"
+                    );
+                }
+                ok
+            }
+            Err(e) => {
+                eprintln!("ryfaced: polkit: bad reply: {e}");
+                false
+            }
+        },
+        Err(e) => {
+            eprintln!("ryfaced: polkit: CheckAuthorization failed: {e}");
+            false
+        }
     }
 }
 

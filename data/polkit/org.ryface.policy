@@ -13,6 +13,9 @@
       <allow_inactive>auth_self</allow_inactive>
       <allow_active>auth_self_keep</allow_active>
     </defaults>
+    <!-- ryfaced runs as the unprivileged user `ryface` and asks polkit on behalf of its
+         callers; polkit allows that only for an action's declared owner. -->
+    <annotate key="org.freedesktop.policykit.owner">unix-user:ryface</annotate>
   </action>
 
   <action id="org.ryface.preview">
@@ -23,6 +26,9 @@
       <allow_inactive>auth_self</allow_inactive>
       <allow_active>yes</allow_active>
     </defaults>
+    <!-- ryfaced runs as the unprivileged user `ryface` and asks polkit on behalf of its
+         callers; polkit allows that only for an action's declared owner. -->
+    <annotate key="org.freedesktop.policykit.owner">unix-user:ryface</annotate>
   </action>
 
   <action id="org.ryface.manage">
@@ -33,5 +39,8 @@
       <allow_inactive>auth_admin</allow_inactive>
       <allow_active>auth_admin_keep</allow_active>
     </defaults>
+    <!-- ryfaced runs as the unprivileged user `ryface` and asks polkit on behalf of its
+         callers; polkit allows that only for an action's declared owner. -->
+    <annotate key="org.freedesktop.policykit.owner">unix-user:ryface</annotate>
   </action>
 </policyconfig>
