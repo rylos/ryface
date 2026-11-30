@@ -37,6 +37,10 @@ min_response = 1.12
 min_relief = 1.08
 min_curvature = 0.035
 
+[daemon]
+idle_timeout = 30   # seconds without requests before ryfaced exits (like fprintd); 0 = at once.
+                    # The camera is only open during a request, whatever this is.
+
 [privacy]
 snapshots_on_failure = false
 keep_enrolment_images = false

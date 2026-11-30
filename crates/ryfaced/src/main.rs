@@ -1,5 +1,5 @@
 //! `ryfaced`, the ryface daemon: owns the camera and serves `org.ryface.Face1` on the
-//! system bus. Started by D-Bus activation, exits after a minute without requests.
+//! system bus. Started by D-Bus activation, exits after `daemon.idle_timeout` seconds without requests.
 
 mod iface;
 mod sandbox;
@@ -17,7 +17,6 @@ const STATEDIR: &str = match option_env!("RYFACE_STATEDIR") {
     Some(d) => d,
     None => "/var/lib/ryface",
 };
-const IDLE_EXIT: Duration = Duration::from_secs(60);
 
 fn usage() -> ExitCode {
     eprintln!("usage: ryfaced [--session] [--state-dir DIR] [--no-idle-exit] | --version");
@@ -99,9 +98,10 @@ fn main() -> ExitCode {
         }
     });
     loop {
-        std::thread::sleep(Duration::from_secs(5));
+        std::thread::sleep(Duration::from_secs(1));
         let busy = st.active_ops.load(std::sync::atomic::Ordering::SeqCst) > 0;
-        if idle_exit && !busy && st.idle_for() >= IDLE_EXIT {
+        let limit = Duration::from_secs(st.cfg().daemon.idle_timeout.into());
+        if idle_exit && !busy && st.idle_for() >= limit {
             eprintln!("ryfaced: idle, exiting");
             return ExitCode::SUCCESS;
         }

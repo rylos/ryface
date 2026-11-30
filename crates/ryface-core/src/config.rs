@@ -40,9 +40,19 @@ pub struct Config {
     pub privacy: PrivacyConfig,
     pub quality: QualityConfig,
     pub liveness: LivenessConfig,
+    pub daemon: DaemonConfig,
     /// Written by the enrolment calibration (state directory), informational.
     #[serde(default)]
     pub calibration: Option<CalibrationInfo>,
+}
+
+/// The daemon process itself.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DaemonConfig {
+    /// Seconds without requests before the daemon exits (D-Bus starts it again on demand).
+    /// The camera is closed between requests whatever this is; 0 exits as soon as idle.
+    pub idle_timeout: u32,
 }
 
 /// Face quality gate. Normally set by the calibration that runs with the first
@@ -306,6 +316,12 @@ impl Config {
     }
 
     fn validate(&self) -> Result<(), ConfigError> {
+        if self.daemon.idle_timeout > 86_400 {
+            return Err(ConfigError::Invalid(format!(
+                "daemon.idle_timeout must be 0..86400 seconds, not {}",
+                self.daemon.idle_timeout
+            )));
+        }
         if !matches!(self.camera.rotate, 0 | 90 | 180 | 270) {
             return Err(ConfigError::Invalid(format!(
                 "camera.rotate must be 0, 90, 180 or 270, not {}",

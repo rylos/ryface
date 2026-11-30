@@ -10,12 +10,14 @@ No Python, no dlib, no OpenCV. One daemon, one PAM module.
 </p>
 
 <p align="center">
+  <a href="https://github.com/rylos/ryface/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/rylos/ryface?include_prereleases&label=release"></a>
+  <a href="https://aur.archlinux.org/packages/ryface"><img alt="AUR" src="https://img.shields.io/aur/version/ryface?label=AUR"></a>
   <a href="https://github.com/rylos/ryface/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/rylos/ryface/actions/workflows/ci.yml/badge.svg"></a>
   <a href="#license"><img alt="License: MIT OR Apache-2.0" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue"></a>
   <img alt="Rust" src="https://img.shields.io/badge/Rust-2024-orange">
   <img alt="CPU only, no GPU" src="https://img.shields.io/badge/CPU%20only-no%20GPU-success">
   <img alt="Linux" src="https://img.shields.io/badge/Linux-any%20distro-333">
-  <img alt="Status: alpha" src="https://img.shields.io/badge/status-alpha-yellow">
+  <img alt="Status: beta" src="https://img.shields.io/badge/status-beta-blue">
 </p>
 
 <p align="center">
@@ -32,8 +34,9 @@ under a second. Look away, hold up a photo or a phone, and nothing happens: your
 still works as always.
 
 > [!NOTE]
-> **Alpha.** ryface runs daily on the maintainer's machines and replaces Howdy there, but
-> it has no release yet. Keep a password login at hand while you try it.
+> **Beta.** ryface runs daily on the maintainer's machines, where it has replaced Howdy for
+> sudo, polkit, the lock screen and the display manager. Expect rough edges until 1.0; your
+> password always keeps working.
 
 ## Fast, on the CPU alone
 
@@ -48,7 +51,7 @@ integrated graphics, a desktop with any graphics card, or a machine with none.
 | **Face embedding** | **41 ms** per frame (SFace), CPU |
 | **Camera start** | first frame in **~320 ms**, then a steady 30 fps |
 | **GPU** | **not used, not needed** |
-| **Idle cost** | **zero**: the daemon is started on demand by D-Bus and exits after 60 s idle |
+| **Idle cost** | **zero**: the daemon is started on demand by D-Bus and exits after 30 s idle (`daemon.idle_timeout`) |
 | **Dependencies at run time** | libc, libpam, D-Bus, polkit. Nothing else |
 
 Where the time goes in a typical unlock: the camera needs about a third of a second to wake
@@ -155,21 +158,30 @@ enrolling again takes about 20 seconds.
 
 ## Install
 
-Arch Linux (development version, from this repository):
+**Arch Linux**, from the AUR: [`ryface`](https://aur.archlinux.org/packages/ryface) (release)
+or [`ryface-git`](https://aur.archlinux.org/packages/ryface-git) (development version):
 
 ```sh
-git clone https://github.com/rylos/ryface && cd ryface/packaging/arch-git && makepkg -si
+yay -S ryface            # or paru -S ryface, or git clone + makepkg -si
 ```
 
-Debian and Ubuntu: `cargo xtask deb` builds `target/deb/ryface_<version>_<arch>.deb` (also
-attached to each CI run). Any other distribution:
+**Debian 13 and Ubuntu**, amd64: each [release](https://github.com/rylos/ryface/releases/latest)
+has the `.deb`, built by GitHub Actions, with its `SHA256SUMS`:
+
+```sh
+curl -fLO https://github.com/rylos/ryface/releases/latest/download/ryface_<version>-1_amd64.deb
+sudo apt install ./ryface_<version>-1_amd64.deb
+```
+
+**Any other distribution**, from source (Rust 1.91 or newer):
 
 ```sh
 cargo build --release
-sudo cargo xtask install --prefix /usr     # or --destdir for packaging; never edits PAM
+sudo cargo xtask install --prefix /usr     # or --destdir for packaging
 ```
 
-Building needs Rust 1.91 or newer.
+No package or install step ever edits PAM: that happens only when you run
+`ryface pam enable`, and removing the package takes ryface out of PAM again.
 
 ## Set up
 
@@ -281,6 +293,7 @@ lid closed, remote session, lockout) falls through to the password at once.
 | [06-roadmap](docs/phase0/06-roadmap.md) | Milestones and acceptance criteria |
 | [07-portability](docs/phase0/07-portability.md) | Standards and portability |
 | [progress](docs/phase1/progress.md) | Implementation log and measurements |
+| [CHANGELOG](CHANGELOG.md) | What changed in each release |
 
 ## License
 

@@ -1,0 +1,39 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: "Build the .deb and publish the release"
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    steps:
+      - run: apt-get update && apt-get install -y build-essential libpam0g-dev curl pkg-config dbus polkitd git gh
+      - uses: actions/checkout@v5
+      - run: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+      - name: "check the tag matches Cargo.toml"
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          test "v$v" = "$GITHUB_REF_NAME"
+      - name: "build package"
+        run: . "$HOME/.cargo/env" && cargo xtask deb
+      - name: "install and remove"
+        run: |
+          apt-get install -y ./target/deb/ryface_*.deb
+          ryface --version
+          apt-get remove -y ryface
+      - name: "publish"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          cd target/deb && sha256sum ryface_*.deb > SHA256SUMS && cd ../..
+          v=${GITHUB_REF_NAME#v}
+          awk -v v="$v" '$0 ~ "^## "v" " {f=1; next} /^## / {f=0} f' CHANGELOG.md > notes.md
+          gh release create "$GITHUB_REF_NAME" --title "ryface $v" --notes-file notes.md \
+            target/deb/ryface_*.deb target/deb/SHA256SUMS

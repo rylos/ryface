@@ -1,0 +1,26 @@
+# Changelog
+
+## 0.8.0 — 2026-11-30
+
+First public release (beta). Replaces Howdy on the maintainer's machines.
+
+- `ryfaced` daemon on the system bus (`org.ryface.Face1`), started by D-Bus on demand,
+  exits after `daemon.idle_timeout` seconds without requests (default 30, like fprintd);
+  the camera is open only during a request. Self-sandboxed with Landlock and seccomp.
+- `pam_ryface.so`: thin client for sudo, polkit (run0, rbw-enhanced and other polkit
+  users), lock screens, display managers and the console. Silent for users without a
+  face model, refuses remote sessions, trusts only the real daemon.
+- Neural recognition on the CPU: YuNet detection with landmarks, aligned SFace 128-d
+  embeddings, run by tract (pure Rust), models embedded and pinned by SHA-256.
+- IR liveness from emitter-lit and unlit frames (response, relief, curvature); cannot be
+  disabled, thresholds can only be raised.
+- Pose-guided enrolment with automatic calibration of distance, sharpness and brightness
+  (`/var/lib/ryface/calibration.toml`); several models per user, any number of users,
+  encrypted per-user storage.
+- CLI: `setup`, `enroll`, `test` (live view in kitty, sixel or text), `list`, `remove`,
+  `clear`, `devices`, `preview`, `status`, `doctor`, `config`, `pam`; `--json` and stable
+  exit codes everywhere.
+- Configuration in layers with live reload; `ryface pam enable|disable` with backups,
+  `pam-auth-update` on Debian and Ubuntu.
+- Packages: Arch (AUR `ryface`, `ryface-git`) and Debian/Ubuntu `.deb`; CI on Arch,
+  Debian, Ubuntu, Fedora, openSUSE, Alpine and Void.
