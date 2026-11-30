@@ -232,9 +232,15 @@ impl Selector {
             Self::ById(n) => cameras
                 .iter()
                 .find(|c| c.by_id.as_deref().map(file_name).as_deref() == Some(n)),
+            // A node can have several path links (udev names USB paths both `usb-0:…` and
+            // `usbv2-0:…`): any of them selects it. (Not for by-id: an ambiguous by-id
+            // name was dropped on purpose.)
             Self::ByPath(n) => cameras
                 .iter()
-                .find(|c| c.by_path.as_deref().map(file_name).as_deref() == Some(n)),
+                .find(|c| c.by_path.as_deref().map(file_name).as_deref() == Some(n))
+                .or_else(|| {
+                    Self::Path(Path::new("/dev/v4l/by-path").join(n)).resolve(cameras, false)
+                }),
         }
     }
 }
