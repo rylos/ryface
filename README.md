@@ -5,14 +5,15 @@
 <p align="center">
 A fast, spoof-resistant replacement for <a href="https://github.com/boltgolt/howdy">Howdy</a>:
 sudo, polkit, run0, lock screens, greeters and the console unlock with your face.<br>
-Recognition by deep neural networks, run in pure Rust on the CPU.<br>
-No Python, no dlib, no OpenCV, no CUDA. One daemon, one PAM module.
+Deep neural networks, <b>CPU only: no GPU, no CUDA, no drivers</b>. Unlocks in under a second.<br>
+No Python, no dlib, no OpenCV. One daemon, one PAM module.
 </p>
 
 <p align="center">
   <a href="https://github.com/rylos/ryface/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/rylos/ryface/actions/workflows/ci.yml/badge.svg"></a>
   <a href="#license"><img alt="License: MIT OR Apache-2.0" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue"></a>
   <img alt="Rust" src="https://img.shields.io/badge/Rust-2024-orange">
+  <img alt="CPU only, no GPU" src="https://img.shields.io/badge/CPU%20only-no%20GPU-success">
   <img alt="Linux" src="https://img.shields.io/badge/Linux-any%20distro-333">
   <img alt="Status: alpha" src="https://img.shields.io/badge/status-alpha-yellow">
 </p>
@@ -34,15 +35,26 @@ still works as always.
 > **Alpha.** ryface runs daily on the maintainer's machines and replaces Howdy there, but
 > it has no release yet. Keep a password login at hand while you try it.
 
-## Fast, measured
+## Fast, on the CPU alone
+
+No GPU, no CUDA, no vendor drivers, no ML runtime to install: the neural networks run on
+the processor, through a pure-Rust inference engine. It works the same on a laptop with
+integrated graphics, a desktop with any graphics card, or a machine with none.
 
 | | |
 |---|---|
 | **Unlock** | **0.26–1.0 s** from camera on to decision, liveness check included |
-| **Per frame** | face detection **17 ms**, face embedding **41 ms**, on the CPU, no GPU |
+| **Face detection** | **17 ms** per frame (YuNet), CPU |
+| **Face embedding** | **41 ms** per frame (SFace), CPU |
 | **Camera start** | first frame in **~320 ms**, then a steady 30 fps |
+| **GPU** | **not used, not needed** |
 | **Idle cost** | **zero**: the daemon is started on demand by D-Bus and exits after 60 s idle |
 | **Dependencies at run time** | libc, libpam, D-Bus, polkit. Nothing else |
+
+Where the time goes in a typical unlock: the camera needs about a third of a second to wake
+up and deliver its first frame; then each frame is detected, aligned and embedded in under
+60 ms, and a decision needs a few matching frames, each checked for IR liveness with the
+emitter on and off. Most of the wait is the camera, not the computation.
 
 <sub>Measured on an AMD Ryzen 7 1800X (2017) with a 480×360 IR camera at 30 fps, release
 build. While running, the daemon uses about 85 MB of its own memory, mostly the two neural
