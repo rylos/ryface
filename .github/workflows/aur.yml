@@ -1,0 +1,39 @@
+name: aur
+
+# Builds the two Arch packages exactly as an AUR user would (makepkg with check(),
+# as an unprivileged user), installs them and runs the CLI.
+on:
+  push:
+    branches: [main]
+    paths: ["packaging/arch/**", "packaging/arch-git/**", ".github/workflows/aur.yml"]
+    tags: ["v*"]
+  workflow_dispatch:
+
+jobs:
+  makepkg:
+    name: "makepkg ${{ matrix.pkg }}"
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    strategy:
+      fail-fast: false
+      matrix:
+        pkg: [arch, arch-git]
+    steps:
+      - run: pacman -Syu --noconfirm --needed base-devel git namcap
+      - uses: actions/checkout@v5
+      - name: "build as an unprivileged user"
+        run: |
+          useradd -m builder
+          echo 'builder ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/builder
+          cp -r packaging/${{ matrix.pkg }} /home/builder/pkg
+          chown -R builder: /home/builder/pkg
+          cd /home/builder/pkg
+          sudo -u builder makepkg -s --noconfirm
+      - name: "install and run"
+        run: |
+          pacman -U --noconfirm /home/builder/pkg/*.pkg.tar.zst
+          ryface --version
+          /usr/lib/ryface/ryfaced --version
+          test -f /usr/lib/security/pam_ryface.so
+          if grep -rq pam_ryface.so /etc/pam.d; then echo "package edited PAM"; exit 1; fi
+          namcap /home/builder/pkg/*.pkg.tar.zst || true
