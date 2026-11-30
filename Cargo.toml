@@ -4,7 +4,7 @@ members = ["crates/*", "xtask"]
 default-members = ["crates/*"]
 
 [workspace.package]
-version = "0.8.0"
+version = "0.8.1"
 edition = "2024"
 rust-version = "1.91"
 license = "MIT OR Apache-2.0"
@@ -12,11 +12,11 @@ repository = "https://github.com/rylos/ryface"
 authors = ["The ryface contributors"]
 
 [workspace.dependencies]
-ryface-proto = { path = "crates/ryface-proto", version = "0.8.0" }
-ryface-camera = { path = "crates/ryface-camera", version = "0.8.0" }
-ryface-vision = { path = "crates/ryface-vision", version = "0.8.0" }
-ryface-models = { path = "crates/ryface-models", version = "0.8.0" }
-ryface-core = { path = "crates/ryface-core", version = "0.8.0" }
+ryface-proto = { path = "crates/ryface-proto", version = "0.8.1" }
+ryface-camera = { path = "crates/ryface-camera", version = "0.8.1" }
+ryface-vision = { path = "crates/ryface-vision", version = "0.8.1" }
+ryface-models = { path = "crates/ryface-models", version = "0.8.1" }
+ryface-core = { path = "crates/ryface-core", version = "0.8.1" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"

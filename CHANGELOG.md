@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.1 — 2026-11-30
+
+- Camera: a `by-path:` selector works with any of the node's `/dev/v4l/by-path` links.
+  udev gives USB cameras two names (`usb-0:…` and `usbv2-0:…`) and the one ryface showed
+  could change after a reboot, leaving the camera "not found".
+
 ## 0.8.0 — 2026-11-30
 
 First public release (beta). Replaces Howdy on the maintainer's machines.
