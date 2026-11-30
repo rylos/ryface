@@ -1,6 +1,8 @@
 //! `ryface`, the command-line interface.
 
 mod cli;
+mod cmd;
+mod term;
 
 use clap::{CommandFactory, Parser};
 use cli::{Cli, Command};
@@ -8,15 +10,37 @@ use ryface_proto::{ExitCode, JsonError};
 use std::io::Write;
 use std::path::Path;
 
+/// Output settings shared by every command.
+#[derive(Debug, Clone, Copy)]
+pub struct Output {
+    pub json: bool,
+    pub quiet: bool,
+}
+
+impl Output {
+    /// Prints one JSON document on stdout.
+    pub fn json_doc(&self, v: &serde_json::Value) {
+        let mut o = std::io::stdout().lock();
+        let _ = serde_json::to_writer(&mut o, v);
+        let _ = writeln!(o);
+    }
+
+    /// Prints one NDJSON line and flushes; false when stdout is closed.
+    pub fn json_line(&self, v: &serde_json::Value) -> bool {
+        let mut o = std::io::stdout().lock();
+        serde_json::to_writer(&mut o, v).is_ok() && writeln!(o).is_ok() && o.flush().is_ok()
+    }
+}
+
 /// A command failure: exit code plus human message.
 #[derive(Debug)]
-struct Failure {
+pub struct Failure {
     code: ExitCode,
     message: String,
 }
 
 impl Failure {
-    fn new(code: ExitCode, message: impl Into<String>) -> Self {
+    pub fn new(code: ExitCode, message: impl Into<String>) -> Self {
         Self {
             code,
             message: message.into(),
@@ -59,7 +83,16 @@ fn report(json: bool, f: &Failure) {
 }
 
 fn run(cli: Cli) -> Result<(), Failure> {
+    let out = Output {
+        json: cli.global.json,
+        quiet: cli.global.quiet,
+    };
     match cli.command {
+        Command::Devices => cmd::devices::run(&out),
+        Command::Config { action } => cmd::config::run(&out, action),
+        Command::Preview { device, render } => {
+            cmd::preview::run(&out, device.device.as_deref(), render)
+        }
         Command::Completions { shell } => {
             let mut cmd = Cli::command();
             clap_complete::generate(shell, &mut cmd, "ryface", &mut std::io::stdout());

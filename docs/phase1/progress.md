@@ -36,7 +36,36 @@ caught that musl targets silently skip `cdylib` outputs: the PAM module is built
 Still open from the portability matrix: Artix (OpenRC) and NixOS jobs; the libpam smoke
 test as an automated job (planned with M4 as `cargo xtask pam-test`).
 
-## Next: M1 — camera layer
+## M1 — camera layer (done 2026-11-30, OV7251 pending)
 
-V4L2 discovery and IR node detection on pc-work (`/dev/video2`, `/dev/video6`, GREY
-480×360), stable by-id addressing, capture, emitter control, terminal preview.
+- `ryface-camera`: hand-written V4L2/uvcvideo ABI (`sys.rs`, struct sizes and ioctl numbers
+  checked at compile time) on top of `libc` only; the `v4l` crate was rejected because it
+  needs bindgen/libclang at build time and still uses bitflags 1.
+- Discovery from `/sys/class/video4linux`, IR/RGB classification by format, stable names.
+  pc-work has two identical cameras that both report serial `0001`, so udev's single
+  `/dev/v4l/by-id` name points at whichever enumerated last: ambiguous by-id names are
+  dropped and `by-path:` is used.
+- Capture with mmap buffers and poll; decoding of GREY, Y10/Y12/Y16, YUYV and MJPEG
+  (`zune-jpeg`, pure Rust); rotation; IR emitter control via UVC XU (same unit/selector/
+  control values as linux-enable-ir-emitter).
+- Lit/unlit detection by alternating brightness steps. pc-work's IR node pulses the emitter
+  every other frame by itself (no XU configuration needed): ratio ~1.55 in a dark room,
+  ~1.3 in daylight, ~1.04 with nobody in front, so the detector uses sign alternation plus
+  a noise floor instead of a ratio.
+- Measured on pc-work (`/dev/video2`, GREY 480×360): device open + format + stream start
+  ~230 ms, first frame at ~320 ms, steady 30 fps.
+- Configuration loader in `ryface-core::config`: built-in defaults (embedded
+  `data/config.toml`), vendor file, `/etc/ryface/config.toml`, `config.d/*.toml`, unknown
+  keys rejected with the file name in the error.
+- CLI: `ryface devices` (human + `--json`), `ryface config show|get|validate`,
+  `ryface preview` with kitty/sixel/half-block rendering written in-house
+  (`crates/ryface/src/term`), `--json` NDJSON frame metadata. Preview opens the camera
+  directly until the daemon exists (M3).
+- MSRV stays 1.85 (Debian 13's rustc): no let-chains in the code.
+
+Pending: native OV7251 source for the Surface (nb-marco offline on 2026-11-30, cannot be
+tested); the v4l2loopback bridge keeps working meanwhile since ryface reads any GREY node.
+
+## Next: M2 — models
+
+YuNet detection + alignment, recognizers in tract, comparison with Python dlib on pc-work.

@@ -9,6 +9,10 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
+libc = "0.2"
+serde.workspace = true
+thiserror.workspace = true
+zune-jpeg = "0.5"
 
 [lints]
 workspace = true

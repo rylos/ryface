@@ -1,6 +1,6 @@
 [package]
 name = "ryface-core"
-description = "Authentication pipeline, matcher and template store for ryface"
+description = "Authentication pipeline, matcher, configuration and template store for ryface"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,6 +9,9 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
+serde.workspace = true
+thiserror.workspace = true
+toml = "1"
 
 [lints]
 workspace = true
