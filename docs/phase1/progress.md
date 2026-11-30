@@ -29,6 +29,10 @@ Milestones and acceptance criteria: [../phase0/06-roadmap.md](../phase0/06-roadm
   gnu + musl release builds with dependency check, install matrix on Arch, Debian 13,
   Ubuntu 26.04, Fedora, openSUSE Tumbleweed, Alpine, Void.
 
+First green CI run on GitHub 2026-11-30 (run 46381998764), all 12 jobs. The Alpine job
+caught that musl targets silently skip `cdylib` outputs: the PAM module is built there with
+`-C target-feature=-crt-static`.
+
 Still open from the portability matrix: Artix (OpenRC) and NixOS jobs; the libpam smoke
 test as an automated job (planned with M4 as `cargo xtask pam-test`).
 
