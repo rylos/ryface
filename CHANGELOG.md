@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.2 — 2026-11-30
+
+- `ryface test` and `preview` in sixel terminals (foot, mlterm, contour): 252 grey levels
+  instead of 48 and smooth enlargement, so the picture looks as sharp as in kitty.
+
 ## 0.8.1 — 2026-11-30
 
 - Camera: a `by-path:` selector works with any of the node's `/dev/v4l/by-path` links.

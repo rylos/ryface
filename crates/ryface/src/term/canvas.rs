@@ -80,6 +80,9 @@ impl Canvas {
     /// Area-averaged resize.
     pub fn resized(&self, w: u32, h: u32) -> Canvas {
         let (w, h) = (w.max(1), h.max(1));
+        if w > self.width && h > self.height {
+            return self.upscaled(w, h);
+        }
         let mut out = Vec::with_capacity((w * h * 3) as usize);
         for oy in 0..h {
             let y0 = (oy as u64 * self.height as u64 / h as u64) as u32;
@@ -103,6 +106,48 @@ impl Canvas {
                 }
                 let n = n.max(1);
                 out.extend_from_slice(&[(r / n) as u8, (g / n) as u8, (b / n) as u8]);
+            }
+        }
+        Canvas {
+            width: w,
+            height: h,
+            data: out,
+        }
+    }
+
+    /// Bilinear enlargement, like a terminal's own scaling (kitty): without it sixel
+    /// output shows the camera pixels as visible squares.
+    fn upscaled(&self, w: u32, h: u32) -> Canvas {
+        let mut out = Vec::with_capacity((w * h * 3) as usize);
+        let sx = self.width as f32 / w as f32;
+        let sy = self.height as f32 / h as f32;
+        let (mw, mh) = (self.width - 1, self.height - 1);
+        for oy in 0..h {
+            let fy = ((oy as f32 + 0.5) * sy - 0.5).clamp(0.0, mh as f32);
+            let y0 = fy as u32;
+            let y1 = (y0 + 1).min(mh);
+            let ty = fy - y0 as f32;
+            for ox in 0..w {
+                let fx = ((ox as f32 + 0.5) * sx - 0.5).clamp(0.0, mw as f32);
+                let x0 = fx as u32;
+                let x1 = (x0 + 1).min(mw);
+                let tx = fx - x0 as f32;
+                let (a, b, c, d) = (
+                    self.get(x0, y0),
+                    self.get(x1, y0),
+                    self.get(x0, y1),
+                    self.get(x1, y1),
+                );
+                let mix = |a: u8, b: u8, c: u8, d: u8| {
+                    let top = a as f32 + (b as f32 - a as f32) * tx;
+                    let bot = c as f32 + (d as f32 - c as f32) * tx;
+                    (top + (bot - top) * ty + 0.5) as u8
+                };
+                out.extend_from_slice(&[
+                    mix(a.0, b.0, c.0, d.0),
+                    mix(a.1, b.1, c.1, d.1),
+                    mix(a.2, b.2, c.2, d.2),
+                ]);
             }
         }
         Canvas {

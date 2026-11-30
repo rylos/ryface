@@ -135,8 +135,9 @@ fn kitty(img: &Canvas, cols: u16, rows: u16, cell: (u32, u32)) -> String {
 fn sixel(img: &Canvas, cols: u16, rows: u16, cell: (u32, u32)) -> String {
     let (pw, ph) = (cols as u32 * cell.0, rows as u32 * cell.1);
     let src = img.resized(pw, ph);
-    // Palette: 0..48 greys, then saturated overlay colours mapped to their own entries.
-    const GREYS: u32 = 48;
+    // Palette: 252 greys (the full IR range without visible banding), then the saturated
+    // overlay colours on their own entries: 256 registers, what sixel terminals provide.
+    const GREYS: u32 = 252;
     let overlay = [
         super::Rgb::GREEN,
         super::Rgb::RED,
@@ -176,8 +177,13 @@ fn sixel(img: &Canvas, cols: u16, rows: u16, cell: (u32, u32)) -> String {
     let mut bits = vec![0u8; w * ncolors];
     let mut used = vec![false; ncolors];
     for band in (0..src.height as usize).step_by(6) {
-        bits.iter_mut().for_each(|b| *b = 0);
-        used.iter_mut().for_each(|u| *u = false);
+        // clear only the rows the previous band used
+        for c in 0..ncolors {
+            if used[c] {
+                bits[c * w..(c + 1) * w].iter_mut().for_each(|b| *b = 0);
+                used[c] = false;
+            }
+        }
         for dy in 0..6 {
             let y = band + dy;
             if y >= src.height as usize {

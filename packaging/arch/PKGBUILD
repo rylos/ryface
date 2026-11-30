@@ -4,7 +4,7 @@
 # module and a CLI. Installing never edits PAM: run `ryface setup` afterwards.
 
 pkgname=ryface
-pkgver=0.8.1
+pkgver=0.8.2
 pkgrel=1
 pkgdesc='Windows Hello-style face login in pure Rust: IR liveness, neural recognition on the CPU (replaces howdy)'
 arch=(x86_64 aarch64)
