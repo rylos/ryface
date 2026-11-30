@@ -104,10 +104,16 @@ impl<M: ModuleClient> PamModule<M> for RyfaceModule {
                 return o;
             }
             let user = user.unwrap_or_default();
+            let Some(conn) = daemon::connect(options.timeout_ms) else {
+                return Outcome::Unavailable(Unavailable::DaemonUnreachable);
+            };
+            if !daemon::enrolled(&conn, &user) {
+                return Outcome::Unavailable(Unavailable::NotEnrolled);
+            }
             if !options.quiet {
                 handle.info_msg("Looking for your face…");
             }
-            let answer = daemon::verify(&user, &service, options.timeout_ms);
+            let answer = daemon::verify(&conn, &user, &service, options.timeout_ms);
             if options.debug {
                 handle.info_msg(format!("pam_ryface: {answer:?}"));
             }

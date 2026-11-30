@@ -158,6 +158,26 @@ impl Face1 {
         }
     }
 
+    /// True if the user has a face model; lets PAM stay silent for users without one.
+    /// Root for anyone, a user for themselves.
+    async fn enrolled(
+        &self,
+        user: String,
+        #[zbus(header)] hdr: zbus::message::Header<'_>,
+        #[zbus(connection)] conn: &zbus::Connection,
+    ) -> zbus::fdo::Result<bool> {
+        let call = authorize(conn, &hdr, &user).await?;
+        if call.caller != 0 && call.caller != call.target.uid {
+            return Err(E::AccessDenied("only root may query other users".into()));
+        }
+        Ok(self
+            .st
+            .store
+            .load(call.target.uid)
+            .map(|t| t.embeddings_for(ryface_models::SFACE.id).next().is_some())
+            .unwrap_or(false))
+    }
+
     /// Enrolled face models of a user, as JSON: `[{"id","label","created","model","camera","samples"}]`.
     async fn list_templates(
         &self,

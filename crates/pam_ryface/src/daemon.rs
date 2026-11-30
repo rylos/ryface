@@ -34,16 +34,38 @@ fn daemon_uid() -> Option<u32> {
     (rc == 0 && !res.is_null()).then_some(pw.pw_uid)
 }
 
+/// A connection to the system bus with a method timeout.
+pub fn connect(timeout_ms: u32) -> Option<zbus::blocking::Connection> {
+    zbus::blocking::connection::Builder::system()
+        .and_then(|b| {
+            b.method_timeout(Duration::from_millis(timeout_ms as u64 + 4000))
+                .build()
+        })
+        .ok()
+}
+
+/// Quick check that `user` has a face model (false on any error).
+pub fn enrolled(conn: &zbus::blocking::Connection, user: &str) -> bool {
+    conn.call_method(
+        Some(BUS_NAME),
+        OBJECT_PATH,
+        Some(INTERFACE),
+        "Enrolled",
+        &(user,),
+    )
+    .ok()
+    .and_then(|m| m.body().deserialize::<bool>().ok())
+    .unwrap_or(false)
+}
+
 /// Asks the daemon to verify `user`. Any transport problem is "daemon unreachable".
-pub fn verify(user: &str, service: &str, timeout_ms: u32) -> Answer {
+pub fn verify(
+    conn: &zbus::blocking::Connection,
+    user: &str,
+    service: &str,
+    timeout_ms: u32,
+) -> Answer {
     let unreachable = Answer::Unavailable(Unavailable::DaemonUnreachable);
-    let conn = match zbus::blocking::connection::Builder::system().and_then(|b| {
-        b.method_timeout(Duration::from_millis(timeout_ms as u64 + 4000))
-            .build()
-    }) {
-        Ok(c) => c,
-        Err(_) => return unreachable,
-    };
     let mut opts: HashMap<&str, Value<'_>> = HashMap::new();
     opts.insert("service", Value::from(service));
     opts.insert("timeout_ms", Value::from(timeout_ms));
@@ -62,7 +84,7 @@ pub fn verify(user: &str, service: &str, timeout_ms: u32) -> Answer {
     let Some(sender) = reply.header().sender().map(|s| s.to_owned()) else {
         return unreachable;
     };
-    let owner = zbus::blocking::fdo::DBusProxy::new(&conn)
+    let owner = zbus::blocking::fdo::DBusProxy::new(conn)
         .and_then(|p| {
             p.get_connection_unix_user(sender.into())
                 .map_err(Into::into)
