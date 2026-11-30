@@ -158,6 +158,17 @@ tested); the v4l2loopback bridge keeps working meanwhile since ryface reads any 
 - Verified by Marco: rbw-enhanced unlock through polkit (sandboxed helper, no drop-in):
   match, similarity 0.71, live, 315 ms. Noctalia lock screen: match, 0.73, live, 263 ms.
 
+## Releases (2026-11-30)
+
+- 0.8.0 (beta): first release, `.deb` on GitHub, AUR `ryface` and `ryface-git`; packages
+  built and tested in CI (`aur.yml`, artifacts installed on pc-work and pc-casa).
+- 0.8.1: any `/dev/v4l/by-path` alias selects the camera (pc-casa lost it after a reboot
+  when udev's `usb-0`/`usbv2-0` order changed).
+- 0.8.2: terminal image protocol chosen by asking the terminal (kitty graphics, sixel via
+  DA1, half-blocks); sixel with 252 greys and bilinear enlargement. Confirmed by Marco in
+  foot on pc-casa. Package `check()` limited to two jobs (OOM on CI runners).
+- pc-casa: Howdy replaced like pc-work, enrolled, working.
+
 ## Next
 
 - M5: photo and phone attack protocol (≥50 attempts each, 0 accepts).
