@@ -3,6 +3,7 @@
 mod cli;
 mod client;
 mod cmd;
+mod polkit_agent;
 mod term;
 
 use clap::{CommandFactory, Parser};
@@ -96,6 +97,13 @@ fn run(cli: Cli) -> Result<(), Failure> {
         }
         Command::Status => cmd::manage::status(&out),
         Command::Pam { action } => cmd::pam::run(&out, action),
+        Command::Doctor => cmd::doctor::doctor(&out),
+        Command::Setup => cmd::doctor::setup(&out),
+        Command::ImportHowdy { .. } => Err(Failure::new(
+            ExitCode::Unavailable,
+            "Howdy models are dlib embeddings and cannot be converted to ryface's recognizer; \
+             enrol again with `ryface enroll` (about 15 seconds)",
+        )),
         Command::List { user } => cmd::manage::list(&out, &user.user),
         Command::Remove { user, id } => cmd::manage::remove(&out, &user.user, Some(&id), true),
         Command::Clear { user } => cmd::manage::remove(&out, &user.user, None, cli.global.yes),

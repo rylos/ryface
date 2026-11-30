@@ -2,6 +2,7 @@
 //! system bus. Started by D-Bus activation, exits after a minute without requests.
 
 mod iface;
+mod sandbox;
 mod state;
 mod system;
 mod users;
@@ -55,6 +56,12 @@ fn main() -> ExitCode {
             return ExitCode::from(ryface_proto::ExitCode::Usage.code());
         }
     };
+    // Before any thread exists (Landlock applies to the calling thread and its children).
+    let sandbox = if std::env::var_os("RYFACED_NO_SANDBOX").is_some() {
+        "sandbox disabled by RYFACED_NO_SANDBOX".to_string()
+    } else {
+        sandbox::apply(&state_dir)
+    };
     let st = Arc::new(state::State::new(cfg, Store::new(state_dir)));
     st.touch();
     let conn = {
@@ -76,7 +83,7 @@ fn main() -> ExitCode {
         }
     };
     eprintln!(
-        "ryfaced {} ready on the {} bus",
+        "ryfaced {} ready on the {} bus ({sandbox})",
         env!("CARGO_PKG_VERSION"),
         if session { "session" } else { "system" }
     );

@@ -45,7 +45,8 @@ fn read_event(
 }
 
 pub fn run(out: &Output, user: &Option<String>, render: Render, once: bool) -> Result<(), Failure> {
-    let client = Client::connect(Duration::from_secs(30))?;
+    let _agent = crate::polkit_agent::start();
+    let client = Client::connect(Duration::from_secs(120))?;
     let stream = client.test(user.as_deref().unwrap_or(""))?;
     let mut r = BufReader::new(stream);
     let (cam, _) = read_event(&mut r)
@@ -54,6 +55,12 @@ pub fn run(out: &Output, user: &Option<String>, render: Render, once: bool) -> R
         return Err(Failure::new(
             ExitCode::Unavailable,
             cam["message"].as_str().unwrap_or("error").to_string(),
+        ));
+    }
+    if once && cam["enrolled"] == false {
+        return Err(Failure::new(
+            ExitCode::Unavailable,
+            "no face enrolled: run `ryface enroll` first",
         ));
     }
     if out.json {

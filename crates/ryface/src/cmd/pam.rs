@@ -25,7 +25,16 @@ const VENDOR_PAM_DIR: &str = "/usr/lib/pam.d";
 const BACKUP_DIR: &str = "/var/lib/ryface/pam-backup";
 
 /// Services offered by default by `ryface pam enable` without arguments in docs/setup.
-pub const COMMON: &[&str] = &["sudo", "polkit-1", "system-local-login", "sddm", "greetd", "gdm-password", "kde", "login"];
+pub const COMMON: &[&str] = &[
+    "sudo",
+    "polkit-1",
+    "system-local-login",
+    "sddm",
+    "greetd",
+    "gdm-password",
+    "kde",
+    "login",
+];
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ServiceStatus {
@@ -92,10 +101,12 @@ pub fn remove_block(text: &str) -> Option<String> {
 }
 
 fn active_lines(text: &str) -> impl Iterator<Item = &str> {
-    text.lines().map(str::trim).filter(|l| !l.starts_with('#') && !l.is_empty())
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.starts_with('#') && !l.is_empty())
 }
 
-fn status_of(service: &str) -> ServiceStatus {
+pub fn status(service: &str) -> ServiceStatus {
     let etc = Path::new(PAM_DIR).join(service);
     let vendor = Path::new(VENDOR_PAM_DIR).join(service);
     let file = if etc.is_file() {
@@ -105,7 +116,10 @@ fn status_of(service: &str) -> ServiceStatus {
     } else {
         None
     };
-    let text = file.as_ref().and_then(|f| fs::read_to_string(f).ok()).unwrap_or_default();
+    let text = file
+        .as_ref()
+        .and_then(|f| fs::read_to_string(f).ok())
+        .unwrap_or_default();
     let has = |m: &str| active_lines(&text).any(|l| l.contains(m));
     ServiceStatus {
         service: service.to_string(),
@@ -120,22 +134,34 @@ fn status_of(service: &str) -> ServiceStatus {
 fn require_root() -> Result<(), Failure> {
     // SAFETY: geteuid has no preconditions.
     if unsafe { libc::geteuid() } != 0 {
-        return Err(Failure::new(ExitCode::PermissionDenied, "changing PAM needs root: run with sudo"));
+        return Err(Failure::new(
+            ExitCode::PermissionDenied,
+            "changing PAM needs root: run with sudo",
+        ));
     }
     Ok(())
 }
 
 fn write_atomic(path: &Path, text: &str) -> Result<(), Failure> {
-    let io = |e: std::io::Error| Failure::new(ExitCode::Internal, format!("{}: {e}", path.display()));
+    let io =
+        |e: std::io::Error| Failure::new(ExitCode::Internal, format!("{}: {e}", path.display()));
     let meta = fs::metadata(path).map_err(io)?;
     fs::create_dir_all(BACKUP_DIR).map_err(io)?;
-    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
     fs::copy(path, Path::new(BACKUP_DIR).join(format!("{name}.{stamp}"))).map_err(io)?;
     let tmp = path.with_extension("ryface-tmp");
     {
         let mut f = fs::File::create(&tmp).map_err(io)?;
-        f.write_all(text.as_bytes()).and_then(|_| f.sync_all()).map_err(io)?;
+        f.write_all(text.as_bytes())
+            .and_then(|_| f.sync_all())
+            .map_err(io)?;
     }
     fs::set_permissions(&tmp, fs::Permissions::from_mode(meta.mode() & 0o7777)).map_err(io)?;
     std::os::unix::fs::chown(&tmp, Some(meta.uid()), Some(meta.gid())).map_err(io)?;
@@ -155,12 +181,18 @@ pub fn run(out: &Output, action: PamAction) -> Result<(), Failure> {
             if let Ok(rd) = fs::read_dir(PAM_DIR) {
                 for e in rd.flatten() {
                     let n = e.file_name().to_string_lossy().into_owned();
-                    if !services.contains(&n) && fs::read_to_string(e.path()).is_ok_and(|t| t.contains(BEGIN)) {
+                    if !services.contains(&n)
+                        && fs::read_to_string(e.path()).is_ok_and(|t| t.contains(BEGIN))
+                    {
                         services.push(n);
                     }
                 }
             }
-            let list: Vec<ServiceStatus> = services.iter().map(|s| status_of(s)).filter(|s| s.file.is_some()).collect();
+            let list: Vec<ServiceStatus> = services
+                .iter()
+                .map(|s| status(s))
+                .filter(|s| s.file.is_some())
+                .collect();
             if out.json {
                 out.json_doc(&serde_json::json!({"v": 1, "kind": "pam_status", "services": list}));
                 return Ok(());
@@ -180,7 +212,11 @@ pub fn run(out: &Output, action: PamAction) -> Result<(), Failure> {
                     "{:<20} {:<8} {}",
                     s.service,
                     if s.ryface { "ryface" } else { "-" },
-                    if notes.is_empty() { String::new() } else { format!("({})", notes.join(", ")) }
+                    if notes.is_empty() {
+                        String::new()
+                    } else {
+                        format!("({})", notes.join(", "))
+                    }
                 );
             }
             Ok(())
@@ -188,11 +224,15 @@ pub fn run(out: &Output, action: PamAction) -> Result<(), Failure> {
         PamAction::Enable { services } => {
             require_root()?;
             if has_tool("pam-auth-update") && Path::new("/usr/share/pam-configs/ryface").is_file() {
-                let st = std::process::Command::new("pam-auth-update").args(["--enable", "ryface"]).status();
+                let st = std::process::Command::new("pam-auth-update")
+                    .args(["--enable", "ryface"])
+                    .status();
                 return match st {
                     Ok(s) if s.success() => {
                         if !out.quiet {
-                            println!("Enabled with pam-auth-update (applies to every service using common-auth).");
+                            println!(
+                                "Enabled with pam-auth-update (applies to every service using common-auth)."
+                            );
                         }
                         Ok(())
                     }
@@ -208,7 +248,10 @@ pub fn run(out: &Output, action: PamAction) -> Result<(), Failure> {
             let mut changed = Vec::new();
             for svc in &services {
                 if svc.contains('/') || svc.starts_with('.') {
-                    return Err(Failure::new(ExitCode::Usage, format!("invalid service name {svc}")));
+                    return Err(Failure::new(
+                        ExitCode::Usage,
+                        format!("invalid service name {svc}"),
+                    ));
                 }
                 let path = Path::new(PAM_DIR).join(svc);
                 if !path.is_file() {
@@ -224,48 +267,82 @@ pub fn run(out: &Output, action: PamAction) -> Result<(), Failure> {
                     };
                     return Err(Failure::new(ExitCode::Usage, msg));
                 }
-                let text = fs::read_to_string(&path).map_err(|e| Failure::new(ExitCode::Internal, format!("{}: {e}", path.display())))?;
+                let text = fs::read_to_string(&path).map_err(|e| {
+                    Failure::new(ExitCode::Internal, format!("{}: {e}", path.display()))
+                })?;
                 if let Some(new) = insert_block(&text) {
                     write_atomic(&path, &new)?;
                     changed.push(svc.clone());
                 }
             }
             if out.json {
-                out.json_doc(&serde_json::json!({"v": 1, "kind": "pam_enabled", "changed": changed}));
+                out.json_doc(
+                    &serde_json::json!({"v": 1, "kind": "pam_enabled", "changed": changed}),
+                );
             } else if !out.quiet {
                 if changed.is_empty() {
                     println!("Nothing to change.");
                 }
                 for c in &changed {
-                    let s = status_of(c);
-                    println!("{c}: ryface enabled{}", if s.howdy { " (howdy is still listed after it; remove it when ryface works for you)" } else { "" });
+                    let s = status(c);
+                    println!(
+                        "{c}: ryface enabled{}",
+                        if s.howdy {
+                            " (howdy is still listed after it; remove it when ryface works for you)"
+                        } else {
+                            ""
+                        }
+                    );
                 }
-                println!("Your password keeps working: ryface is `sufficient` and steps aside when it cannot decide.");
+                println!(
+                    "Your password keeps working: ryface is `sufficient` and steps aside when it cannot decide."
+                );
             }
             Ok(())
         }
         PamAction::Disable { services, all } => {
             require_root()?;
-            if has_tool("pam-auth-update") && Path::new("/usr/share/pam-configs/ryface").is_file() && (all || services.is_empty()) {
-                let _ = std::process::Command::new("pam-auth-update").args(["--remove", "ryface"]).status();
+            if has_tool("pam-auth-update")
+                && Path::new("/usr/share/pam-configs/ryface").is_file()
+                && (all || services.is_empty())
+            {
+                let _ = std::process::Command::new("pam-auth-update")
+                    .args(["--remove", "ryface"])
+                    .status();
             }
             let targets: Vec<PathBuf> = if all || services.is_empty() {
                 fs::read_dir(PAM_DIR)
-                    .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.is_file()).collect())
+                    .map(|rd| {
+                        rd.flatten()
+                            .map(|e| e.path())
+                            .filter(|p| p.is_file())
+                            .collect()
+                    })
                     .unwrap_or_default()
             } else {
-                services.iter().map(|s| Path::new(PAM_DIR).join(s)).collect()
+                services
+                    .iter()
+                    .map(|s| Path::new(PAM_DIR).join(s))
+                    .collect()
             };
             let mut changed = Vec::new();
             for path in targets {
-                let Ok(text) = fs::read_to_string(&path) else { continue };
+                let Ok(text) = fs::read_to_string(&path) else {
+                    continue;
+                };
                 if let Some(new) = remove_block(&text) {
                     write_atomic(&path, &new)?;
-                    changed.push(path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+                    changed.push(
+                        path.file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_default(),
+                    );
                 }
             }
             if out.json {
-                out.json_doc(&serde_json::json!({"v": 1, "kind": "pam_disabled", "changed": changed}));
+                out.json_doc(
+                    &serde_json::json!({"v": 1, "kind": "pam_disabled", "changed": changed}),
+                );
             } else if !out.quiet {
                 if changed.is_empty() {
                     println!("ryface was not enabled in any PAM file.");
@@ -301,7 +378,10 @@ mod tests {
         let t = "account include system-auth";
         let with = insert_block(t).expect("inserted");
         assert!(with.ends_with(&format!("{END}\n")));
-        assert_eq!(remove_block(&with).expect("removed"), "account include system-auth\n");
+        assert_eq!(
+            remove_block(&with).expect("removed"),
+            "account include system-auth\n"
+        );
     }
 
     #[test]

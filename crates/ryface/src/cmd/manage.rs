@@ -108,7 +108,8 @@ pub fn remove(
             return Err(Failure::new(ExitCode::Usage, "cancelled"));
         }
     }
-    let c = Client::connect(Duration::from_secs(60))?;
+    let _agent = crate::polkit_agent::start();
+    let c = Client::connect(Duration::from_secs(120))?;
     let n = c.remove(&user(u), id.unwrap_or(""))?;
     if out.json {
         out.json_doc(&serde_json::json!({"v": 1, "kind": "removed", "count": n}));
@@ -119,7 +120,8 @@ pub fn remove(
 }
 
 pub fn enroll(out: &Output, u: &Option<String>, label: Option<&str>) -> Result<(), Failure> {
-    let c = Client::connect(Duration::from_secs(90))?;
+    let _agent = crate::polkit_agent::start();
+    let c = Client::connect(Duration::from_secs(120))?;
     let json = out.json;
     let quiet = out.quiet;
     if !json && !quiet {

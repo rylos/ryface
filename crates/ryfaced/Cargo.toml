@@ -20,6 +20,8 @@ libc = "0.2"
 zbus = { version = "5.19", default-features = false, features = ["async-io", "blocking-api"] }
 blocking = "1"
 async-io = "2"
+landlock = "0.4"
+seccompiler = "0.5"
 
 [lints]
 workspace = true

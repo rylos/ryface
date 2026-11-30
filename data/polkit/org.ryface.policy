@@ -9,8 +9,8 @@
     <description>Enrol or remove your own face</description>
     <message>Authentication is required to change your face models</message>
     <defaults>
-      <allow_any>no</allow_any>
-      <allow_inactive>no</allow_inactive>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
       <allow_active>auth_self_keep</allow_active>
     </defaults>
   </action>
@@ -19,8 +19,8 @@
     <description>Show the camera image</description>
     <message>Authentication is required to show the camera image</message>
     <defaults>
-      <allow_any>no</allow_any>
-      <allow_inactive>no</allow_inactive>
+      <allow_any>auth_self</allow_any>
+      <allow_inactive>auth_self</allow_inactive>
       <allow_active>yes</allow_active>
     </defaults>
   </action>

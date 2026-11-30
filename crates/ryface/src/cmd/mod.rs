@@ -2,6 +2,7 @@
 
 pub mod config;
 pub mod devices;
+pub mod doctor;
 pub mod manage;
 pub mod pam;
 pub mod preview;
