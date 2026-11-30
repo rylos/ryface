@@ -9,6 +9,7 @@ license=('MIT OR Apache-2.0')
 depends=(pam dbus polkit gcc-libs glibc)
 makedepends=(cargo)
 optdepends=('systemd: sandboxed service unit and sysusers/tmpfiles')
+install=ryface.install
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('SKIP')
 

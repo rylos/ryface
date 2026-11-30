@@ -79,7 +79,7 @@ impl Face1 {
         }
         if let Some(service) = system::opt_str(&options, "service") {
             use ryface_core::config::ServicePolicy;
-            match self.st.cfg.service_policy(&service) {
+            match self.st.cfg().service_policy(&service) {
                 ServicePolicy::Deny => {
                     return reply(VerifyReply::unavailable(
                         Unavailable::DisabledForService,
@@ -95,7 +95,7 @@ impl Face1 {
                 _ => {}
             }
         }
-        let max = self.st.cfg.auth.timeout_ms;
+        let max = self.st.cfg().auth.timeout_ms;
         let timeout = system::opt_u32(&options, "timeout_ms")
             .unwrap_or(max)
             .clamp(500, max.max(500));
@@ -256,12 +256,12 @@ impl Face1 {
         let cams = ryface_camera::list();
         let selected = self
             .st
-            .cfg
+            .cfg()
             .camera
             .device
             .parse::<ryface_camera::Selector>()
             .ok()
-            .and_then(|s| s.resolve(&cams, self.st.cfg.camera.fallback_rgb).cloned());
+            .and_then(|s| s.resolve(&cams, self.st.cfg().camera.fallback_rgb).cloned());
         let enrolled = self
             .st
             .store
@@ -275,7 +275,7 @@ impl Face1 {
             "camera": selected.map(|c| serde_json::json!({"path": c.path, "stable_name": c.stable_name(), "card": c.card, "kind": c.kind})),
             "threshold": self.st.threshold(),
             "liveness": self.st.liveness_thresholds(),
-            "timeout_ms": self.st.cfg.auth.timeout_ms,
+            "timeout_ms": self.st.cfg().auth.timeout_ms,
             "user": call.target.name,
             "enrolled_models": enrolled,
             "locked_out": self.st.locked_out(call.target.uid),

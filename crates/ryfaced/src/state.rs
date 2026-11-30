@@ -13,11 +13,46 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+/// Configuration, file stamps it was loaded from, time of the last check.
+type CachedConfig = (
+    Arc<Config>,
+    Vec<(std::path::PathBuf, Option<SystemTime>)>,
+    Instant,
+);
+
+fn config_stamp(s: &ryface_core::config::Sources) -> Vec<(std::path::PathBuf, Option<SystemTime>)> {
+    let mut files = vec![s.vendor.clone(), s.admin.clone()];
+    if let Ok(rd) = std::fs::read_dir(&s.dropin_dir) {
+        let mut d: Vec<_> = rd.flatten().map(|e| e.path()).collect();
+        d.sort();
+        files.extend(d);
+    }
+    files
+        .into_iter()
+        .map(|f| {
+            let m = std::fs::metadata(&f).and_then(|m| m.modified()).ok();
+            (f, m)
+        })
+        .collect()
+}
+
+/// True when a laptop lid reports "closed" (ACPI button interface).
+pub fn lid_closed() -> bool {
+    std::fs::read_dir("/proc/acpi/button/lid")
+        .map(|rd| {
+            rd.flatten().any(|e| {
+                std::fs::read_to_string(e.path().join("state")).is_ok_and(|s| s.contains("closed"))
+            })
+        })
+        .unwrap_or(false)
+}
+
 /// Failed attempts before face authentication is suspended for a user.
 const LOCKOUT_WINDOW: Duration = Duration::from_secs(300);
 
 pub struct State {
-    pub cfg: Config,
+    cfg: Mutex<CachedConfig>,
+    sources: ryface_core::config::Sources,
     pub store: Store,
     engine: Mutex<Option<Arc<Engine>>>,
     camera: Mutex<()>,
@@ -67,9 +102,11 @@ impl Drop for Busy<'_> {
 }
 
 impl State {
-    pub fn new(cfg: Config, store: Store) -> Self {
+    pub fn new(cfg: Config, sources: ryface_core::config::Sources, store: Store) -> Self {
+        let stamp = config_stamp(&sources);
         Self {
-            cfg,
+            cfg: Mutex::new((Arc::new(cfg), stamp, Instant::now())),
+            sources,
             store,
             engine: Mutex::new(None),
             camera: Mutex::new(()),
@@ -79,6 +116,28 @@ impl State {
             last_activity_ms: AtomicU64::new(0),
             active_ops: std::sync::atomic::AtomicUsize::new(0),
         }
+    }
+
+    /// Current configuration; re-read (at most once a second) when a configuration file
+    /// appeared, disappeared or changed. An invalid new configuration is ignored with a
+    /// log line, so a typo cannot disable the running daemon.
+    pub fn cfg(&self) -> Arc<Config> {
+        let mut g = self.cfg.lock().unwrap_or_else(|p| p.into_inner());
+        if g.2.elapsed() >= Duration::from_secs(1) {
+            g.2 = Instant::now();
+            let stamp = config_stamp(&self.sources);
+            if stamp != g.1 {
+                g.1 = stamp;
+                match Config::load(&self.sources) {
+                    Ok(c) => {
+                        eprintln!("ryfaced: configuration reloaded");
+                        g.0 = Arc::new(c);
+                    }
+                    Err(e) => eprintln!("ryfaced: new configuration ignored: {e}"),
+                }
+            }
+        }
+        g.0.clone()
     }
 
     pub fn touch(&self) {
@@ -110,7 +169,7 @@ impl State {
     }
 
     fn camera_options(&self) -> Result<ryface_camera::OpenOptions, String> {
-        let c = &self.cfg.camera;
+        let c = &self.cfg().camera;
         let emitter = if c.emitter == "none" {
             Vec::new()
         } else {
@@ -133,21 +192,21 @@ impl State {
     }
 
     pub fn liveness_thresholds(&self) -> Thresholds {
-        match self.cfg.auth.liveness {
+        match self.cfg().auth.liveness {
             ryface_core::config::Liveness::Strict => Thresholds::strict(),
             ryface_core::config::Liveness::Standard => Thresholds::standard(),
         }
     }
 
     pub fn threshold(&self) -> f32 {
-        ryface_core::matcher::threshold_value(self.cfg.auth.threshold)
+        ryface_core::matcher::threshold_value(self.cfg().auth.threshold)
     }
 
     pub fn locked_out(&self, uid: u32) -> bool {
         let mut f = self.failures.lock().unwrap_or_else(|p| p.into_inner());
         match f.get(&uid) {
             Some((n, since)) if since.elapsed() < LOCKOUT_WINDOW => {
-                *n >= self.cfg.auth.lockout_after
+                *n >= self.cfg().auth.lockout_after
             }
             Some(_) => {
                 f.remove(&uid);
@@ -202,6 +261,10 @@ impl State {
     /// One verification attempt for `uid`.
     pub fn verify(&self, uid: u32, timeout: Duration) -> VerifyReply {
         let _busy = self.busy();
+        if self.cfg().auth.lid_closed == ryface_core::config::LidPolicy::Unavailable && lid_closed()
+        {
+            return VerifyReply::unavailable(Unavailable::LidClosed, "lid closed");
+        }
         if self.locked_out(uid) {
             return VerifyReply::unavailable(
                 Unavailable::LockedOut,
@@ -233,7 +296,7 @@ impl State {
         let params = VerifyParams {
             timeout,
             threshold: self.threshold(),
-            frames_required: self.cfg.auth.frames_required as usize,
+            frames_required: self.cfg().auth.frames_required as usize,
             liveness: self.liveness_thresholds(),
         };
         let mut tracker = Tracker::new();
@@ -487,9 +550,9 @@ impl State {
             return;
         }
         let params = VerifyParams {
-            timeout: Duration::from_millis(self.cfg.auth.timeout_ms as u64),
+            timeout: Duration::from_millis(self.cfg().auth.timeout_ms as u64),
             threshold,
-            frames_required: self.cfg.auth.frames_required as usize,
+            frames_required: self.cfg().auth.frames_required as usize,
             liveness: self.liveness_thresholds(),
         };
         let mut tracker = Tracker::new();

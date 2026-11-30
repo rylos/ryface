@@ -49,7 +49,8 @@ fn main() -> ExitCode {
             _ => return usage(),
         }
     }
-    let cfg = match Config::load(&Sources::default()) {
+    let sources = Sources::default();
+    let cfg = match Config::load(&sources) {
         Ok(c) => c,
         Err(e) => {
             eprintln!("ryfaced: {e}");
@@ -62,7 +63,7 @@ fn main() -> ExitCode {
     } else {
         sandbox::apply(&state_dir)
     };
-    let st = Arc::new(state::State::new(cfg, Store::new(state_dir)));
+    let st = Arc::new(state::State::new(cfg, sources, Store::new(state_dir)));
     st.touch();
     let conn = {
         let builder = if session {

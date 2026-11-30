@@ -179,8 +179,8 @@ pub enum PamAction {
     Status,
     /// Enable ryface for PAM services.
     Enable {
-        /// Services such as sudo, polkit-1, login.
-        #[arg(required = true)]
+        /// Services such as sudo, polkit-1, system-local-login. Not needed on Debian/Ubuntu,
+        /// where pam-auth-update enables ryface for every service using common-auth.
         services: Vec<String>,
     },
     /// Disable ryface for PAM services.

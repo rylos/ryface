@@ -11,6 +11,7 @@ depends=(pam dbus polkit gcc-libs glibc)
 makedepends=(cargo git)
 provides=(ryface)
 conflicts=(ryface)
+install=ryface.install
 source=("$_pkgname::git+$url.git")
 sha256sums=('SKIP')
 

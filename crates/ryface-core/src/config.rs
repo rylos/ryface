@@ -194,6 +194,11 @@ fn merge(base: &mut toml::Table, over: toml::Table) {
 }
 
 impl Config {
+    /// The built-in defaults as TOML text.
+    pub fn defaults_text() -> &'static str {
+        DEFAULTS
+    }
+
     /// Built-in defaults only.
     pub fn defaults() -> Self {
         #[allow(clippy::expect_used)]

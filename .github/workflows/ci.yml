@@ -136,3 +136,30 @@ jobs:
             after2=$(find /etc/pam.d -type f -exec sha256sum {} + | sort | sha256sum)
             test "$before" = "$after2"
           fi
+
+  deb:
+    name: Debian package (build, install, remove)
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    steps:
+      - run: apt-get update && apt-get install -y build-essential libpam0g-dev curl pkg-config dbus polkitd
+      - uses: actions/checkout@v5
+      - run: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+      - name: build package
+        run: . "$HOME/.cargo/env" && cargo xtask deb
+      - name: install, check PAM untouched, remove
+        run: |
+          before=$(find /etc/pam.d -type f -exec sha256sum {} + | sort | sha256sum)
+          apt-get install -y ./target/deb/ryface_*.deb
+          after=$(find /etc/pam.d -type f -exec sha256sum {} + | sort | sha256sum)
+          test "$before" = "$after"
+          getent passwd ryface
+          test -f /usr/lib/x86_64-linux-gnu/security/pam_ryface.so || test -f /usr/lib/security/pam_ryface.so
+          ryface pam enable
+          grep -q pam_ryface.so /etc/pam.d/common-auth
+          apt-get remove -y ryface
+          if grep -rq pam_ryface.so /etc/pam.d; then echo "ryface left in PAM after removal"; exit 1; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ryface-deb
+          path: target/deb/*.deb

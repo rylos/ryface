@@ -24,7 +24,8 @@ fn main() -> ExitCode {
     let res = match args.first().map(String::as_str) {
         Some("install") => install(&args[1..]),
         Some("check-deps") => check_deps(&args[1..]),
-        _ => Err("usage: cargo xtask <install|check-deps> [options]".into()),
+        Some("deb") => deb(&args[1..]),
+        _ => Err("usage: cargo xtask <install|check-deps|deb> [options]".into()),
     };
     match res {
         Ok(()) => ExitCode::SUCCESS,
@@ -273,6 +274,90 @@ fn install(args: &[String]) -> Result<()> {
     );
     println!("or your distribution's tool (pam-auth-update, authselect, pam-config).");
     Ok(())
+}
+
+/// Builds a Debian package from the release artifacts: `cargo xtask deb [--no-build]`.
+/// Installing the package never edits PAM; removing it takes ryface out of PAM first.
+fn deb(args: &[String]) -> Result<()> {
+    let o = parse_opts(args, &["no-build"])?;
+    let version = env!("CARGO_PKG_VERSION");
+    let arch = String::from_utf8(
+        Command::new("dpkg")
+            .arg("--print-architecture")
+            .output()
+            .map_err(|e| format!("dpkg: {e}"))?
+            .stdout,
+    )
+    .map_err(|e| e.to_string())?
+    .trim()
+    .to_string();
+    let stage = root().join("target/deb/ryface");
+    let _ = fs::remove_dir_all(&stage);
+    let mut inst: Vec<String> = vec![
+        "--prefix".into(),
+        "/usr".into(),
+        "--destdir".into(),
+        stage.display().to_string(),
+        "--systemd".into(),
+        "yes".into(),
+        "--pam-configs".into(),
+        "yes".into(),
+    ];
+    if o.contains_key("no-build") {
+        inst.push("--no-build".into());
+    }
+    install(&inst)?;
+    let doc = stage.join("usr/share/doc/ryface");
+    copy(&root().join("LICENSE-MIT"), &doc.join("LICENSE-MIT"), 0o644)?;
+    copy(
+        &root().join("LICENSE-APACHE"),
+        &doc.join("LICENSE-APACHE"),
+        0o644,
+    )?;
+    copy(
+        &root().join("models/MODELS.md"),
+        &doc.join("MODELS.md"),
+        0o644,
+    )?;
+    let installed_kb: u64 = walk_size(&stage) / 1024;
+    let control = format!(
+        "Package: ryface\nVersion: {version}-1\nArchitecture: {arch}\nMaintainer: ryface contributors <noreply@github.com>\n\
+Installed-Size: {installed_kb}\nDepends: libc6, libpam0g, libgcc-s1, dbus, polkitd | policykit-1\nSection: admin\nPriority: optional\n\
+Homepage: https://github.com/rylos/ryface\nDescription: face authentication for Linux (Windows Hello-style)\n \
+IR camera face login with liveness for sudo, polkit, lock screens and greeters,\n \
+written in pure Rust with embedded models. PAM is not changed on install:\n \
+enable it with `pam-auth-update --enable ryface`.\n"
+    );
+    let dir = stage.join("DEBIAN");
+    write(&dir.join("control"), control.as_bytes(), 0o644)?;
+    write(&dir.join("postinst"), POSTINST.as_bytes(), 0o755)?;
+    write(&dir.join("prerm"), PRERM.as_bytes(), 0o755)?;
+    write(&dir.join("postrm"), POSTRM.as_bytes(), 0o755)?;
+    let out = root().join(format!("target/deb/ryface_{version}-1_{arch}.deb"));
+    run(Command::new("dpkg-deb")
+        .args(["--root-owner-group", "--build"])
+        .arg(&stage)
+        .arg(&out))?;
+    println!("{}", out.display());
+    Ok(())
+}
+
+const POSTINST: &str = "#!/bin/sh\nset -e\nif [ \"$1\" = configure ]; then\n  if command -v systemd-sysusers >/dev/null 2>&1; then systemd-sysusers ryface.conf;\n  elif ! getent passwd ryface >/dev/null; then adduser --system --group --home /var/lib/ryface --no-create-home ryface; adduser ryface video; fi\n  mkdir -p /var/lib/ryface && chown ryface:ryface /var/lib/ryface && chmod 0700 /var/lib/ryface\n  if [ -d /run/systemd/system ]; then systemctl daemon-reload || true; fi\n  if command -v busctl >/dev/null 2>&1; then busctl call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus ReloadConfig >/dev/null 2>&1 || true; fi\n  echo 'ryface installed; PAM unchanged. Run `ryface setup`.'\nfi\nexit 0\n";
+const PRERM: &str = "#!/bin/sh\nset -e\nif [ \"$1\" = remove ] || [ \"$1\" = deconfigure ]; then\n  pam-auth-update --package --remove ryface || true\n  /usr/bin/ryface --quiet pam disable --all || true\nfi\nexit 0\n";
+const POSTRM: &str = "#!/bin/sh\nset -e\nif [ \"$1\" = purge ]; then rm -rf /var/lib/ryface /etc/ryface/config.d/90-ryface-cli.toml; fi\nexit 0\n";
+
+fn walk_size(p: &Path) -> u64 {
+    let Ok(rd) = fs::read_dir(p) else { return 0 };
+    rd.flatten()
+        .map(|e| {
+            let m = e.metadata();
+            match m {
+                Ok(m) if m.is_dir() => walk_size(&e.path()),
+                Ok(m) => m.len(),
+                Err(_) => 0,
+            }
+        })
+        .sum()
 }
 
 fn run(cmd: &mut Command) -> Result<()> {
