@@ -11,9 +11,111 @@ pub enum Protocol {
     Blocks,
 }
 
-/// Picks a protocol from the environment. Inside tmux/screen graphics need passthrough
-/// configuration, so half-blocks are used unless forced.
+/// Picks the best protocol the terminal offers: it is asked directly (kitty graphics query
+/// and primary device attributes, which list sixel as attribute 4). The environment is only
+/// a fallback for terminals that do not answer.
 pub fn detect_protocol() -> Protocol {
+    probe().unwrap_or_else(guess_from_env)
+}
+
+/// Asks the terminal on `/dev/tty`. `None` when there is no terminal or no answer.
+fn probe() -> Option<Protocol> {
+    let reply = query_tty(
+        // kitty graphics query (1x1 RGB pixel, answered only by terminals that implement
+        // the protocol), then DA1, which every terminal answers: its reply ends the wait.
+        b"\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b[c",
+        std::time::Duration::from_millis(300),
+    )?;
+    Some(parse_reply(&reply))
+}
+
+/// Kitty if the graphics query was acknowledged, sixel if DA1 lists attribute 4.
+fn parse_reply(reply: &[u8]) -> Protocol {
+    let text = String::from_utf8_lossy(reply);
+    if text.contains("_Gi=31;OK") {
+        return Protocol::Kitty;
+    }
+    if let Some(start) = text.find("\x1b[?")
+        && let Some(len) = text[start..].find('c')
+        && text[start + 3..start + len].split(';').any(|a| a == "4")
+    {
+        return Protocol::Sixel;
+    }
+    Protocol::Blocks
+}
+
+/// Writes `query` to the controlling terminal in raw mode and reads until the DA1 reply
+/// (`ESC [ ? … c`) or the timeout.
+fn query_tty(query: &[u8], timeout: std::time::Duration) -> Option<Vec<u8>> {
+    use std::io::Write;
+    use std::os::fd::AsRawFd;
+    let mut tty = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open("/dev/tty")
+        .ok()?;
+    let fd = tty.as_raw_fd();
+    // SAFETY: termios is a plain C struct filled by tcgetattr.
+    let mut saved: libc::termios = unsafe { std::mem::zeroed() };
+    // SAFETY: valid fd and pointer.
+    if unsafe { libc::tcgetattr(fd, &mut saved) } != 0 {
+        return None;
+    }
+    let mut raw = saved;
+    // SAFETY: raw is a valid termios.
+    unsafe { libc::cfmakeraw(&mut raw) };
+    // SAFETY: valid fd and pointer.
+    if unsafe { libc::tcsetattr(fd, libc::TCSANOW, &raw) } != 0 {
+        return None;
+    }
+    let mut reply = Vec::new();
+    if tty.write_all(query).and_then(|_| tty.flush()).is_ok() {
+        read_until_da1(&mut tty, &mut reply, timeout);
+    }
+    // SAFETY: restore what tcgetattr returned.
+    unsafe { libc::tcsetattr(fd, libc::TCSANOW, &saved) };
+    (!reply.is_empty()).then_some(reply)
+}
+
+fn read_until_da1(tty: &mut std::fs::File, reply: &mut Vec<u8>, timeout: std::time::Duration) {
+    use std::io::Read;
+    use std::os::fd::AsRawFd;
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return;
+        }
+        let mut pfd = libc::pollfd {
+            fd: tty.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: one valid pollfd.
+        if unsafe { libc::poll(&mut pfd, 1, left.as_millis().max(1) as i32) } <= 0 {
+            return;
+        }
+        let mut buf = [0u8; 256];
+        match tty.read(&mut buf) {
+            Ok(0) | Err(_) => return,
+            Ok(k) => reply.extend_from_slice(&buf[..k]),
+        }
+        if da1_complete(reply) {
+            return;
+        }
+    }
+}
+
+fn da1_complete(reply: &[u8]) -> bool {
+    reply
+        .windows(3)
+        .position(|w| w == b"\x1b[?")
+        .is_some_and(|i| reply[i..].contains(&b'c'))
+}
+
+/// Fallback when the terminal does not answer. Inside tmux/screen graphics need passthrough
+/// configuration, so half-blocks are used.
+fn guess_from_env() -> Protocol {
     let var = |k: &str| std::env::var(k).unwrap_or_default();
     let term = var("TERM");
     let prog = var("TERM_PROGRAM");
@@ -259,6 +361,23 @@ fn base64(data: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminal_replies() {
+        // kitty: graphics OK, DA1 without sixel
+        assert_eq!(
+            parse_reply(b"\x1b_Gi=31;OK\x1b\\\x1b[?62;22c"),
+            Protocol::Kitty
+        );
+        // foot: no graphics reply, DA1 with attribute 4
+        assert_eq!(parse_reply(b"\x1b[?62;4;22;28c"), Protocol::Sixel);
+        // plain VT220-like terminal
+        assert_eq!(parse_reply(b"\x1b[?62;1;6;22c"), Protocol::Blocks);
+        // "4" must be a whole attribute, not part of "42"
+        assert_eq!(parse_reply(b"\x1b[?64;42c"), Protocol::Blocks);
+        assert!(da1_complete(b"junk\x1b[?62;4c"));
+        assert!(!da1_complete(b"\x1b[?62;4"));
+    }
 
     #[test]
     fn base64_matches_rfc4648() {

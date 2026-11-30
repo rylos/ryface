@@ -4,6 +4,9 @@
 
 - `ryface test` and `preview` in sixel terminals (foot, mlterm, contour): 252 grey levels
   instead of 48 and smooth enlargement, so the picture looks as sharp as in kitty.
+- The image format is chosen by asking the terminal (kitty graphics query and device
+  attributes), so the best one it offers is used: kitty graphics, then sixel, then
+  half-blocks. Environment variables are only a fallback for terminals that do not answer.
 
 ## 0.8.1 — 2026-11-30
 
