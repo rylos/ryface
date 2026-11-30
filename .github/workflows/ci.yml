@@ -52,10 +52,10 @@ jobs:
         with:
           targets: ${{ matrix.target }}
       - run: sudo apt-get update && sudo apt-get install -y libpam0g-dev musl-tools
-      - name: build (gnu: all artifacts)
+      - name: "build (gnu, all artifacts)"
         if: matrix.target == 'x86_64-unknown-linux-gnu'
         run: cargo build --release --target ${{ matrix.target }} -p ryface -p ryfaced -p pam_ryface
-      - name: build (musl: static CLI and daemon)
+      - name: "build (musl, static CLI and daemon)"
         if: matrix.target == 'x86_64-unknown-linux-musl'
         run: cargo build --release --target ${{ matrix.target }} -p ryface -p ryfaced
       - run: cargo xtask check-deps --target ${{ matrix.target }}
