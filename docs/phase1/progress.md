@@ -112,6 +112,40 @@ tested); the v4l2loopback bridge keeps working meanwhile since ryface reads any 
   response 4.9–5.3, relief 1.34–1.48, curvature 0.17–0.21 (thresholds 1.12/1.08/0.035),
   decided 0.26–1.0 s after the camera opened. Detection 17 ms, embedding 41 ms per frame.
 
+## M4 — PAM, packaging, sandbox (2026-11-30)
+
+- `ryface pam status|enable|disable`: marker-delimited block above the first `auth` line,
+  backup in `/var/lib/ryface/pam-backup`, atomic write keeping owner and mode; Debian via
+  `pam-auth-update` (profile shipped, `Default: no`); authselect systems get guidance
+  instead of edits; vendor-only services (`/usr/lib/pam.d`) are never shadowed silently.
+- PAM module: silent for users without a face model (`Enrolled` D-Bus method), messages
+  "Looking for your face…" / "Face not recognised" / "Face rejected by the liveness check".
+  Smoke-tested through real libpam (`pam_start_confdir`, private config dir) against the
+  installed system daemon: owner check passes, remote sessions refused.
+- Daemon: self-sandbox before any thread (Landlock fully enforced on 7.3: read-only
+  filesystem except the state dir, device ioctls only under /dev, Unix sockets resolvable
+  under /run; seccomp deny-list, AF_UNIX only) on top of the systemd unit hardening;
+  configuration reloaded when a file changes (invalid ones refused); lid-closed check.
+- CLI: `doctor`, `setup`, `config set|edit` (validated CLI drop-in
+  `config.d/90-ryface-cli.toml`), terminal polkit agent (`pkttyagent`) like systemctl;
+  polkit `preview`/`enroll-self` ask for the password outside the active session.
+- Packaging: Arch `PKGBUILD` (release) and `ryface-git`, both with `pre_remove` that
+  takes ryface out of PAM; `cargo xtask deb` with postinst (sysusers or adduser), prerm
+  (pam-auth-update removal + `pam disable --all`), purge in postrm.
+- CI: every distro job now checks `config validate`, `devices`, `pam status`, the
+  documented exit code 5 without a bus, and a PAM enable → disable round trip that leaves
+  `/etc/pam.d` byte-identical (pam-auth-update on Debian/Ubuntu). First fully green run:
+  46398034711. Debian package job added (build, install, `pam enable`, remove).
+- Installed on pc-work as `ryface-git` (pacman): user `ryface` (uid 962, group video),
+  daemon D-Bus activated under systemd with Landlock + seccomp. PAM enabled for `sudo`,
+  `polkit-1`, `system-local-login`, above Howdy (kept as fallback until the rollout).
+  pc-work's `sudo` is NOPASSWD, so face login is exercised through polkit, `su` and the
+  lock screen. Camera pinned with `ryface config set camera.device by-path:…` because the
+  two identical cameras make by-id ambiguous.
+
+Waiting for Marco (needs a person in front of the camera): enrolment on the system
+daemon, live test, the photo/phone attack protocol (M5), then removing Howdy (M6).
+
 ## Next
 
 Pipeline on live IR frames, daemon, enrolment.
