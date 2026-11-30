@@ -22,7 +22,12 @@ impl Image {
                 data.len()
             )));
         }
-        Ok(Self { width, height, channels, data })
+        Ok(Self {
+            width,
+            height,
+            channels,
+            data,
+        })
     }
 
     pub fn grey(width: u32, height: u32, data: Vec<u8>) -> Result<Self> {
@@ -44,7 +49,11 @@ impl Image {
             let v = self.data[i] as f32;
             [v, v, v]
         } else {
-            [self.data[i] as f32, self.data[i + 1] as f32, self.data[i + 2] as f32]
+            [
+                self.data[i] as f32,
+                self.data[i + 1] as f32,
+                self.data[i + 2] as f32,
+            ]
         }
     }
 

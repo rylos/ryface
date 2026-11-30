@@ -4,7 +4,7 @@ Milestones and acceptance criteria: [../phase0/06-roadmap.md](../phase0/06-roadm
 
 ## M0 — workspace, CI, packaging skeleton (done 2026-11-30)
 
-- Cargo workspace (edition 2024, MSRV 1.85, `MIT OR Apache-2.0`): `ryface-proto`,
+- Cargo workspace (edition 2024, MSRV 1.85 at the time, now 1.91, `MIT OR Apache-2.0`): `ryface-proto`,
   `ryface-camera`, `ryface-vision`, `ryface-models`, `ryface-core` (placeholders with their
   milestone scope), `ryfaced`, `pam_ryface`, `ryface`, plus `xtask`.
 - `ryface-proto`: D-Bus names, `Decision`, `Unavailable`, stable `ExitCode` (0–7, 10, 11)
@@ -61,7 +61,7 @@ test as an automated job (planned with M4 as `cargo xtask pam-test`).
   `ryface preview` with kitty/sixel/half-block rendering written in-house
   (`crates/ryface/src/term`), `--json` NDJSON frame metadata. Preview opens the camera
   directly until the daemon exists (M3).
-- MSRV stays 1.85 (Debian 13's rustc): no let-chains in the code.
+- MSRV was meant to stay 1.85 (Debian 13's rustc); superseded in M2: tract 0.23 needs 1.91.
 
 Pending: native OV7251 source for the Surface (nb-marco offline on 2026-11-30, cannot be
 tested); the v4l2loopback bridge keeps working meanwhile since ryface reads any GREY node.
@@ -82,6 +82,35 @@ tested); the v4l2loopback bridge keeps working meanwhile since ryface reads any 
 - Decision D-RECOG settled: SFace + YuNet; dlib ResNet and Howdy import dropped.
 - Decision D-NOPHOTO (Marco, 2026-11-30): a photo must never unlock; liveness `off` removed
   from the configuration.
+
+## M3 — daemon, store, CLI (2026-11-30)
+
+- MSRV raised to **1.91**: required by tract 0.23 (Debian 13's rustc 1.85 cannot build it;
+  Debian packages will need a newer toolchain). zbus 5.19 is used (zbus 6 needs 1.89 and
+  has no blocking API, which the PAM module needs).
+- `ryface-core`: quality gate (size, exposure, sharpness, yaw/pitch from landmarks),
+  emitter-based liveness (lit/unlit ratio map: response, relief, curvature; albedo cancels
+  so a print looks flat), matcher, encrypted store (ChaCha20-Poly1305, host key 0600, uid
+  bound as associated data, atomic writes), `Tracker` + `Verifier` (k-of-n frames and
+  liveness, `spoof` when a matching face is flat).
+- `ryfaced`: `org.ryface.Face1` with `Verify`, `Enroll` (+ `EnrollProgress` signal),
+  `ListTemplates`, `RemoveTemplates`, `Test` (socket with JSON events and raw frames),
+  `Status`; caller identity from the bus, polkit for self-service, logind/elogind for
+  `unlock-only`, lockout after 5 failures for 5 minutes, idle exit after 60 s, models
+  warmed at start. `--session` mode for development.
+- Enrolment is pose-guided (Marco's request): two frontal samples, then head slightly
+  left, right, up, down; side poses skipped after 7 s; liveness must pass, so a photo
+  cannot be enrolled; samples must agree with each other.
+- CLI: `status`, `list`, `remove`, `clear`, `enroll` (progress bar), `test` (live image
+  with box, landmarks, similarity bar with threshold mark, liveness values coloured
+  against their thresholds, rolling MATCH/NO MATCH; `--once` for scripts, `--json`).
+- `pam_ryface`: real daemon call with timeout, trusts only replies from a connection
+  owned by root or the `ryface` user, messages through the conversation (`quiet` to
+  silence), never prompts.
+- First live results on pc-work (session-bus daemon, scratch store): enrolment OK;
+  three verifications MATCH with similarity 0.88–0.95 (threshold 0.50) and liveness
+  response 4.9–5.3, relief 1.34–1.48, curvature 0.17–0.21 (thresholds 1.12/1.08/0.035),
+  decided 0.26–1.0 s after the camera opened. Detection 17 ms, embedding 41 ms per frame.
 
 ## Next
 

@@ -49,7 +49,10 @@ pub fn estimate_similarity(src: &[[f32; 2]; 5], dst: &[[f32; 2]; 5]) -> Similari
     let b = num_b / den;
     let tx = mdx - (a * msx - b * msy);
     let ty = mdy - (b * msx + a * msy);
-    [[a as f32, -b as f32, tx as f32], [b as f32, a as f32, ty as f32]]
+    [
+        [a as f32, -b as f32, tx as f32],
+        [b as f32, a as f32, ty as f32],
+    ]
 }
 
 /// Warps `img` with the forward transform `m` into an `out_w`×`out_h` RGB image
@@ -90,11 +93,17 @@ mod tests {
     #[test]
     fn recovers_known_similarity() {
         // dst = 2·R(30°)·src + (5, -3)
-        let (s, c) = (30f32.to_radians().sin() * 2.0, 30f32.to_radians().cos() * 2.0);
+        let (s, c) = (
+            30f32.to_radians().sin() * 2.0,
+            30f32.to_radians().cos() * 2.0,
+        );
         let src = TEMPLATE;
         let mut dst = [[0.0; 2]; 5];
         for i in 0..5 {
-            dst[i] = [c * src[i][0] - s * src[i][1] + 5.0, s * src[i][0] + c * src[i][1] - 3.0];
+            dst[i] = [
+                c * src[i][0] - s * src[i][1] + 5.0,
+                s * src[i][0] + c * src[i][1] - 3.0,
+            ];
         }
         let m = estimate_similarity(&src, &dst);
         assert!((m[0][0] - c).abs() < 1e-4 && (m[1][0] - s).abs() < 1e-4);

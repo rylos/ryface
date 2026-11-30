@@ -48,7 +48,10 @@ impl Embedder {
             }
         }
         let tensor = Tensor::from_shape(&[1, 3, s, s], &input).map_err(model_err(MODEL))?;
-        let out = self.plan.run(tvec!(tensor.into())).map_err(model_err(MODEL))?;
+        let out = self
+            .plan
+            .run(tvec!(tensor.into()))
+            .map_err(model_err(MODEL))?;
         let view = out[0].try_as_plain_ram().map_err(model_err(MODEL))?;
         let v = view.as_slice::<f32>().map_err(model_err(MODEL))?;
         if v.len() != DIM {

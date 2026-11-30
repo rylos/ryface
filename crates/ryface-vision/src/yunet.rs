@@ -40,7 +40,9 @@ pub struct Detector {
 
 impl std::fmt::Debug for Detector {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Detector").field("score_threshold", &self.score_threshold).finish()
+        f.debug_struct("Detector")
+            .field("score_threshold", &self.score_threshold)
+            .finish()
     }
 }
 
@@ -97,7 +99,10 @@ impl Detector {
             }
         }
         let tensor = Tensor::from_shape(&[1, 3, ph, pw], &input).map_err(model_err(MODEL))?;
-        let out = self.plan(pw, ph)?.run(tvec!(tensor.into())).map_err(model_err(MODEL))?;
+        let out = self
+            .plan(pw, ph)?
+            .run(tvec!(tensor.into()))
+            .map_err(model_err(MODEL))?;
         if out.len() != 12 {
             return Err(crate::Error::Model {
                 model: MODEL,
@@ -112,7 +117,10 @@ impl Detector {
         for (si, &stride) in STRIDES.iter().enumerate() {
             let (cols, rows) = (pw / stride, ph / stride);
             let (cls, obj, bbox, kps) = (view(si)?, view(si + 3)?, view(si + 6)?, view(si + 9)?);
-            if cls.len() < cols * rows || bbox.len() < cols * rows * 4 || kps.len() < cols * rows * 10 {
+            if cls.len() < cols * rows
+                || bbox.len() < cols * rows * 4
+                || kps.len() < cols * rows * 10
+            {
                 return Err(crate::Error::Model {
                     model: MODEL,
                     message: "unexpected output size".into(),
@@ -132,7 +140,10 @@ impl Detector {
                     let bh = bbox[i * 4 + 3].exp() * s;
                     let mut lm = [[0f32; 2]; 5];
                     for (n, p) in lm.iter_mut().enumerate() {
-                        *p = [(kps[i * 10 + 2 * n] + c as f32) * s, (kps[i * 10 + 2 * n + 1] + r as f32) * s];
+                        *p = [
+                            (kps[i * 10 + 2 * n] + c as f32) * s,
+                            (kps[i * 10 + 2 * n + 1] + r as f32) * s,
+                        ];
                     }
                     faces.push(Face {
                         bbox: [cx - bw / 2.0, cy - bh / 2.0, bw, bh],

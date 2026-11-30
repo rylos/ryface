@@ -1,0 +1,543 @@
+//! Daemon state and the blocking camera operations.
+
+use ryface_camera::Camera;
+use ryface_core::config::Config;
+use ryface_core::liveness::Thresholds;
+use ryface_core::session::frame_image;
+use ryface_core::store::{self, Store, TemplateSet};
+use ryface_core::{Engine, Tracker, Verifier, VerifyParams};
+use ryface_proto::{Decision, Unavailable};
+use std::collections::HashMap;
+use std::io::Write;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// Failed attempts before face authentication is suspended for a user.
+const LOCKOUT_WINDOW: Duration = Duration::from_secs(300);
+
+pub struct State {
+    pub cfg: Config,
+    pub store: Store,
+    engine: Mutex<Option<Arc<Engine>>>,
+    camera: Mutex<()>,
+    /// Asks a running `Test` stream to give the camera back.
+    preempt: AtomicBool,
+    failures: Mutex<HashMap<u32, (u32, Instant)>>,
+    started: Instant,
+    last_activity_ms: AtomicU64,
+    pub active_ops: std::sync::atomic::AtomicUsize,
+}
+
+/// Result of a verification as sent over D-Bus.
+#[derive(Debug, serde::Serialize)]
+pub struct VerifyReply {
+    pub result: Decision,
+    pub unavailable: Option<Unavailable>,
+    pub reason: String,
+    pub best_score: Option<f32>,
+    pub threshold: f32,
+    pub liveness: Option<ryface_core::liveness::Verdict>,
+    pub frames: usize,
+    pub duration_ms: u64,
+}
+
+impl VerifyReply {
+    pub fn unavailable(u: Unavailable, reason: impl Into<String>) -> Self {
+        Self {
+            result: Decision::Unavailable,
+            unavailable: Some(u),
+            reason: reason.into(),
+            best_score: None,
+            threshold: 0.0,
+            liveness: None,
+            frames: 0,
+            duration_ms: 0,
+        }
+    }
+}
+
+/// Guard counting an operation in progress (keeps the daemon from exiting idle).
+pub struct Busy<'a>(&'a State);
+impl Drop for Busy<'_> {
+    fn drop(&mut self) {
+        self.0.active_ops.fetch_sub(1, Ordering::SeqCst);
+        self.0.touch();
+    }
+}
+
+impl State {
+    pub fn new(cfg: Config, store: Store) -> Self {
+        Self {
+            cfg,
+            store,
+            engine: Mutex::new(None),
+            camera: Mutex::new(()),
+            preempt: AtomicBool::new(false),
+            failures: Mutex::new(HashMap::new()),
+            started: Instant::now(),
+            last_activity_ms: AtomicU64::new(0),
+            active_ops: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+
+    pub fn touch(&self) {
+        self.last_activity_ms
+            .store(self.started.elapsed().as_millis() as u64, Ordering::SeqCst);
+    }
+
+    pub fn idle_for(&self) -> Duration {
+        let last = self.last_activity_ms.load(Ordering::SeqCst);
+        self.started
+            .elapsed()
+            .saturating_sub(Duration::from_millis(last))
+    }
+
+    pub fn busy(&self) -> Busy<'_> {
+        self.active_ops.fetch_add(1, Ordering::SeqCst);
+        self.touch();
+        Busy(self)
+    }
+
+    pub fn engine(&self) -> Result<Arc<Engine>, String> {
+        let mut g = self.engine.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(e) = g.as_ref() {
+            return Ok(e.clone());
+        }
+        let e = Arc::new(Engine::new().map_err(|e| e.to_string())?);
+        *g = Some(e.clone());
+        Ok(e)
+    }
+
+    fn camera_options(&self) -> Result<ryface_camera::OpenOptions, String> {
+        let c = &self.cfg.camera;
+        let emitter = if c.emitter == "none" {
+            Vec::new()
+        } else {
+            c.emitter_controls
+                .iter()
+                .map(|x| ryface_camera::XuControl {
+                    unit: x.unit,
+                    selector: x.selector,
+                    control: x.control.clone(),
+                })
+                .collect()
+        };
+        Ok(ryface_camera::OpenOptions {
+            selector: c.device.parse()?,
+            allow_rgb: c.fallback_rgb,
+            emitter,
+            rotate: (c.rotate / 90) as u8,
+            fps: 30,
+        })
+    }
+
+    pub fn liveness_thresholds(&self) -> Thresholds {
+        match self.cfg.auth.liveness {
+            ryface_core::config::Liveness::Strict => Thresholds::strict(),
+            ryface_core::config::Liveness::Standard => Thresholds::standard(),
+        }
+    }
+
+    pub fn threshold(&self) -> f32 {
+        ryface_core::matcher::threshold_value(self.cfg.auth.threshold)
+    }
+
+    pub fn locked_out(&self, uid: u32) -> bool {
+        let mut f = self.failures.lock().unwrap_or_else(|p| p.into_inner());
+        match f.get(&uid) {
+            Some((n, since)) if since.elapsed() < LOCKOUT_WINDOW => {
+                *n >= self.cfg.auth.lockout_after
+            }
+            Some(_) => {
+                f.remove(&uid);
+                false
+            }
+            None => false,
+        }
+    }
+
+    fn record(&self, uid: u32, success: bool) {
+        let mut f = self.failures.lock().unwrap_or_else(|p| p.into_inner());
+        if success {
+            f.remove(&uid);
+        } else {
+            let e = f.entry(uid).or_insert((0, Instant::now()));
+            if e.1.elapsed() >= LOCKOUT_WINDOW {
+                *e = (0, Instant::now());
+            }
+            e.0 += 1;
+        }
+    }
+
+    /// Takes the camera, preempting a `Test` stream if one holds it.
+    fn take_camera(&self, wait: Duration) -> Option<std::sync::MutexGuard<'_, ()>> {
+        let deadline = Instant::now() + wait;
+        loop {
+            match self.camera.try_lock() {
+                Ok(g) => {
+                    self.preempt.store(false, Ordering::SeqCst);
+                    return Some(g);
+                }
+                Err(std::sync::TryLockError::Poisoned(p)) => return Some(p.into_inner()),
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    self.preempt.store(true, Ordering::SeqCst);
+                    if Instant::now() >= deadline {
+                        return None;
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            }
+        }
+    }
+
+    fn open_camera(&self) -> Result<Camera, VerifyReply> {
+        let opts = self
+            .camera_options()
+            .map_err(|e| VerifyReply::unavailable(Unavailable::NoCamera, e))?;
+        Camera::open(&opts)
+            .map_err(|e| VerifyReply::unavailable(Unavailable::NoCamera, e.to_string()))
+    }
+
+    /// One verification attempt for `uid`.
+    pub fn verify(&self, uid: u32, timeout: Duration) -> VerifyReply {
+        let _busy = self.busy();
+        if self.locked_out(uid) {
+            return VerifyReply::unavailable(
+                Unavailable::LockedOut,
+                "too many failed attempts, use your password",
+            );
+        }
+        let templates = match self.store.load(uid) {
+            Ok(t) => t,
+            Err(e) => return VerifyReply::unavailable(Unavailable::NotEnrolled, e.to_string()),
+        };
+        let model = ryface_models::SFACE.id;
+        let embeddings: Vec<&[f32]> = templates.embeddings_for(model).collect();
+        if embeddings.is_empty() {
+            return VerifyReply::unavailable(Unavailable::NotEnrolled, "no face enrolled");
+        }
+        let engine = match self.engine() {
+            Ok(e) => e,
+            Err(e) => {
+                return VerifyReply::unavailable(Unavailable::NoCamera, format!("models: {e}"));
+            }
+        };
+        let Some(_cam_guard) = self.take_camera(Duration::from_secs(2)) else {
+            return VerifyReply::unavailable(Unavailable::NoCamera, "camera busy");
+        };
+        let mut cam = match self.open_camera() {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        let params = VerifyParams {
+            timeout,
+            threshold: self.threshold(),
+            frames_required: self.cfg.auth.frames_required as usize,
+            liveness: self.liveness_thresholds(),
+        };
+        let mut tracker = Tracker::new();
+        let mut v = Verifier::new(params);
+        let outcome = loop {
+            if v.timed_out() {
+                break v.finish();
+            }
+            let frame = match cam.next(Duration::from_secs(1)) {
+                Ok((f, _)) => f,
+                Err(ryface_camera::Error::Timeout(_)) => continue,
+                Err(e) => return VerifyReply::unavailable(Unavailable::NoCamera, e.to_string()),
+            };
+            let o = tracker.observe(&engine, &frame, embeddings.iter().copied());
+            if let Some(out) = v.push(&o) {
+                break out;
+            }
+        };
+        let ok = outcome.decision == Decision::Match;
+        if matches!(
+            outcome.decision,
+            Decision::Match | Decision::NoMatch | Decision::Spoof
+        ) {
+            self.record(uid, ok);
+        }
+        VerifyReply {
+            result: outcome.decision,
+            unavailable: None,
+            reason: outcome.reason.into(),
+            best_score: outcome.best_score,
+            threshold: params.threshold,
+            liveness: outcome.liveness,
+            frames: outcome.frames,
+            duration_ms: outcome.duration_ms,
+        }
+    }
+
+    /// Captures a new face model with guided poses: two frontal samples, then the head
+    /// turned slightly left, right, up and down, so the user is recognised when not facing
+    /// the camera squarely. Liveness must pass, so a photo cannot be enrolled. A side pose
+    /// not reached within a few seconds is skipped (the frontal ones are mandatory).
+    pub fn enroll(
+        &self,
+        uid: u32,
+        label: &str,
+        progress: &dyn Fn(&str, u32, u32),
+    ) -> Result<TemplateSet, String> {
+        #[derive(Clone, Copy, PartialEq)]
+        enum Pose {
+            Center,
+            Left,
+            Right,
+            Up,
+            Down,
+        }
+        const PLAN: [Pose; 6] = [
+            Pose::Center,
+            Pose::Center,
+            Pose::Left,
+            Pose::Right,
+            Pose::Up,
+            Pose::Down,
+        ];
+        const SIDE_TIMEOUT: Duration = Duration::from_secs(7);
+        let total = PLAN.len() as u32;
+        let _busy = self.busy();
+        let engine = self.engine()?;
+        let _cam_guard = self
+            .take_camera(Duration::from_secs(3))
+            .ok_or("camera busy")?;
+        let mut cam = self.open_camera().map_err(|r| r.reason)?;
+        let camera_name = cam.info.stable_name();
+        let mut tracker = Tracker::new();
+        tracker.reject_multiple = true;
+        let thresholds = self.liveness_thresholds();
+        let deadline = Instant::now() + Duration::from_secs(45);
+        let mut embeddings: Vec<Vec<f32>> = Vec::new();
+        let mut live = Vec::new();
+        let mut center = (0f32, 0f32); // reference yaw/pitch from the frontal samples
+        let mut step = 0usize;
+        let mut step_started = Instant::now();
+        let mut last_take = Instant::now() - Duration::from_secs(1);
+        let mut last_hint = String::new();
+        let mut skipped = 0u32;
+        loop {
+            let live_ok = ryface_core::liveness::judge(&live, &thresholds).is_some_and(|v| v.live);
+            if step >= PLAN.len() && live_ok {
+                break;
+            }
+            if Instant::now() >= deadline {
+                let why = match ryface_core::liveness::judge(&live, &thresholds) {
+                    Some(v) if !v.live => {
+                        "the face did not pass the liveness check (photos and screens cannot be enrolled)"
+                    }
+                    _ => "no usable face before the timeout",
+                };
+                return Err(why.into());
+            }
+            // Skip a side pose that is not reached in time.
+            if step >= 2 && step < PLAN.len() && step_started.elapsed() >= SIDE_TIMEOUT {
+                step += 1;
+                skipped += 1;
+                step_started = Instant::now();
+            }
+            let frame = match cam.next(Duration::from_secs(1)) {
+                Ok((f, _)) => f,
+                Err(ryface_camera::Error::Timeout(_)) => continue,
+                Err(e) => return Err(e.to_string()),
+            };
+            let o = tracker.observe(&engine, &frame, std::iter::empty());
+            if let (Some(l), true) = (o.liveness, o.quality.is_some()) {
+                live.push(l);
+            }
+            let want = PLAN.get(step).copied();
+            let instruction = match want {
+                Some(Pose::Center) => "look straight at the camera",
+                Some(Pose::Left) => "turn your head slightly to your left",
+                Some(Pose::Right) => "turn your head slightly to your right",
+                Some(Pose::Up) => "tilt your head slightly up",
+                Some(Pose::Down) => "tilt your head slightly down",
+                None => "hold still (checking liveness)",
+            };
+            let mut hint = match o.reject {
+                Some(r) => format!("{} — {instruction}", r.hint()),
+                None => instruction.to_string(),
+            };
+            let mut took = false;
+            if let (Some(e), Some(q), Some(pose)) = (o.embedding, o.quality, want) {
+                let (dy, dp) = (q.yaw - center.0, q.pitch - center.1);
+                let reached = match pose {
+                    Pose::Center => q.yaw.abs() < 0.2 && q.pitch.abs() < 0.35,
+                    Pose::Left => dy > 0.18,
+                    Pose::Right => dy < -0.18,
+                    Pose::Up => dp < -0.15,
+                    Pose::Down => dp > 0.15,
+                };
+                if reached && last_take.elapsed() >= Duration::from_millis(250) {
+                    if pose == Pose::Center {
+                        let n = embeddings.len() as f32;
+                        center = (
+                            (center.0 * n + q.yaw) / (n + 1.0),
+                            (center.1 * n + q.pitch) / (n + 1.0),
+                        );
+                    }
+                    embeddings.push(e);
+                    last_take = Instant::now();
+                    step += 1;
+                    step_started = Instant::now();
+                    took = true;
+                    hint = "ok".into();
+                }
+            }
+            if hint != last_hint || took {
+                progress(&hint, (step as u32).min(total), total);
+                last_hint = hint;
+            }
+        }
+        // Frontal samples must agree with each other (one person); side poses must still
+        // look like the same person.
+        let front = &embeddings[..2];
+        if ryface_vision::cosine(&front[0], &front[1]) < 0.6 {
+            return Err("the two frontal samples do not match each other; try again".into());
+        }
+        for e in &embeddings[2..] {
+            let s = ryface_vision::cosine(e, &front[0]).max(ryface_vision::cosine(e, &front[1]));
+            if s < 0.45 {
+                return Err(format!(
+                    "a turned-head sample does not match the frontal ones ({s:.2}); try again"
+                ));
+            }
+        }
+        let set = TemplateSet {
+            id: store::new_id(),
+            label: label.to_string(),
+            created: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0),
+            model: ryface_models::SFACE.id.into(),
+            camera: camera_name,
+            embeddings,
+        };
+        let mut t = self.store.load(uid).map_err(|e| e.to_string())?;
+        t.sets.push(set.clone());
+        self.store.save(&t).map_err(|e| e.to_string())?;
+        if skipped > 0 {
+            eprintln!("enroll: {skipped} side pose(s) skipped");
+        }
+        Ok(set)
+    }
+
+    /// Streams live frames, observations and rolling decisions to `out` until the reader
+    /// goes away or a verification needs the camera.
+    pub fn test_stream(&self, uid: u32, mut out: std::os::unix::net::UnixStream) {
+        let _busy = self.busy();
+        let send = |out: &mut std::os::unix::net::UnixStream,
+                    v: serde_json::Value,
+                    img: Option<&[u8]>|
+         -> bool {
+            let mut line = v.to_string();
+            line.push('\n');
+            out.write_all(line.as_bytes()).is_ok() && img.is_none_or(|b| out.write_all(b).is_ok())
+        };
+        let engine = match self.engine() {
+            Ok(e) => e,
+            Err(e) => {
+                send(
+                    &mut out,
+                    serde_json::json!({"v":1,"kind":"error","message":e}),
+                    None,
+                );
+                return;
+            }
+        };
+        let Some(_g) = self.take_camera(Duration::from_secs(3)) else {
+            send(
+                &mut out,
+                serde_json::json!({"v":1,"kind":"error","message":"camera busy"}),
+                None,
+            );
+            return;
+        };
+        let mut cam = match self.open_camera() {
+            Ok(c) => c,
+            Err(r) => {
+                send(
+                    &mut out,
+                    serde_json::json!({"v":1,"kind":"error","message":r.reason}),
+                    None,
+                );
+                return;
+            }
+        };
+        let templates = self
+            .store
+            .load(uid)
+            .unwrap_or_else(|_| store::UserTemplates::empty(uid));
+        let embeddings: Vec<Vec<f32>> = templates
+            .embeddings_for(ryface_models::SFACE.id)
+            .map(|e| e.to_vec())
+            .collect();
+        let fmt = cam.format();
+        let threshold = self.threshold();
+        if !send(
+            &mut out,
+            serde_json::json!({"v":1,"kind":"camera","path":cam.info.path,"stable_name":cam.info.stable_name(),
+                "width":fmt.width,"height":fmt.height,"enrolled":!embeddings.is_empty(),"threshold":threshold,
+                "liveness":self.liveness_thresholds()}),
+            None,
+        ) {
+            return;
+        }
+        let params = VerifyParams {
+            timeout: Duration::from_millis(self.cfg.auth.timeout_ms as u64),
+            threshold,
+            frames_required: self.cfg.auth.frames_required as usize,
+            liveness: self.liveness_thresholds(),
+        };
+        let mut tracker = Tracker::new();
+        let mut verifier = Verifier::new(params);
+        loop {
+            if self.preempt.load(Ordering::SeqCst) {
+                send(
+                    &mut out,
+                    serde_json::json!({"v":1,"kind":"preempted"}),
+                    None,
+                );
+                return;
+            }
+            let frame = match cam.next(Duration::from_secs(1)) {
+                Ok((f, _)) => f,
+                Err(ryface_camera::Error::Timeout(_)) => continue,
+                Err(e) => {
+                    send(
+                        &mut out,
+                        serde_json::json!({"v":1,"kind":"error","message":e.to_string()}),
+                        None,
+                    );
+                    return;
+                }
+            };
+            let o = tracker.observe(&engine, &frame, embeddings.iter().map(|e| e.as_slice()));
+            let img = frame_image(&frame);
+            let header = serde_json::json!({"v":1,"kind":"frame","observation":o,
+                "image":{"width":img.width,"height":img.height,"channels":img.channels,"bytes":img.data.len()}});
+            if !send(&mut out, header, Some(&img.data)) {
+                return;
+            }
+            self.touch();
+            if !embeddings.is_empty() {
+                let decided = verifier
+                    .push(&o)
+                    .or_else(|| verifier.timed_out().then(|| verifier.finish()));
+                if let Some(d) = decided {
+                    if !send(
+                        &mut out,
+                        serde_json::json!({"v":1,"kind":"decision","outcome":d}),
+                        None,
+                    ) {
+                        return;
+                    }
+                    verifier = Verifier::new(params);
+                }
+            }
+        }
+    }
+}

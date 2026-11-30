@@ -19,15 +19,15 @@ pub fn is_remote(s: &SessionInfo) -> bool {
     if s.ssh_env {
         return true;
     }
-    if let Some(h) = &s.remote_host {
-        if !LOCAL_HOSTS.contains(&h.trim()) {
-            return true;
-        }
+    if let Some(h) = &s.remote_host
+        && !LOCAL_HOSTS.contains(&h.trim())
+    {
+        return true;
     }
-    if let Some(t) = &s.tty {
-        if t.starts_with("ssh") {
-            return true;
-        }
+    if let Some(t) = &s.tty
+        && t.starts_with("ssh")
+    {
+        return true;
     }
     false
 }

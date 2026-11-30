@@ -15,7 +15,10 @@ pub use yunet::{Detector, Face};
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("model {model}: {message}")]
-    Model { model: &'static str, message: String },
+    Model {
+        model: &'static str,
+        message: String,
+    },
     #[error("invalid image: {0}")]
     Image(String),
 }

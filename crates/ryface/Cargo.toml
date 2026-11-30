@@ -19,6 +19,7 @@ ryface-core.workspace = true
 crossterm = "0.29"
 libc = "0.2"
 toml = "1"
+zbus = { version = "5.19", default-features = false, features = ["async-io", "blocking-api"] }
 clap.workspace = true
 clap_complete.workspace = true
 clap_mangen.workspace = true

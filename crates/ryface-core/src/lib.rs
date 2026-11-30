@@ -1,6 +1,13 @@
-//! Core of ryface: configuration, and (milestones M2–M5) the authentication pipeline,
-//! matcher, liveness fusion, lockout counters and the encrypted template store.
+//! Core of ryface: configuration, quality gate, liveness, matching, the encrypted
+//! template store and the frame-by-frame verification logic.
 
 pub mod config;
+pub mod liveness;
+pub mod matcher;
+pub mod quality;
+pub mod session;
+pub mod store;
 
 pub use config::Config;
+pub use session::{Engine, Observation, Outcome, Tracker, Verifier, VerifyParams};
+pub use store::{Store, TemplateSet, UserTemplates};

@@ -7,6 +7,8 @@ pub struct Options {
     pub timeout_ms: u32,
     /// Send diagnostic text through the PAM conversation.
     pub debug: bool,
+    /// No "Looking for your face…" / "not recognised" messages.
+    pub quiet: bool,
 }
 
 impl Default for Options {
@@ -14,6 +16,7 @@ impl Default for Options {
         Self {
             timeout_ms: 4000,
             debug: false,
+            quiet: false,
         }
     }
 }
@@ -44,6 +47,7 @@ impl Options {
             };
             match (key, value) {
                 ("debug", None) => o.debug = true,
+                ("quiet", None) => o.quiet = true,
                 ("timeout", Some(v)) => match v.parse::<u32>() {
                     Ok(ms) if (1..=MAX_TIMEOUT_MS).contains(&ms) => o.timeout_ms = ms,
                     _ => warnings.push(ParseWarning::InvalidValue(arg.to_string())),

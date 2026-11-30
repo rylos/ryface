@@ -1,26 +1,98 @@
-//! `ryfaced`, the ryface daemon.
-//!
-//! Milestone M3 implements the `org.ryface.Face1` D-Bus service, the camera session
-//! manager, the template store and self-sandboxing (Landlock, seccomp, no-new-privs),
-//! see `docs/phase0/02-architecture.md` § 6 and `docs/phase0/07-portability.md`.
+//! `ryfaced`, the ryface daemon: owns the camera and serves `org.ryface.Face1` on the
+//! system bus. Started by D-Bus activation, exits after a minute without requests.
 
+mod iface;
+mod state;
+mod system;
+mod users;
+
+use ryface_core::config::{Config, Sources};
+use ryface_core::store::Store;
 use std::process::ExitCode;
+use std::sync::Arc;
+use std::time::Duration;
+
+const STATEDIR: &str = match option_env!("RYFACE_STATEDIR") {
+    Some(d) => d,
+    None => "/var/lib/ryface",
+};
+const IDLE_EXIT: Duration = Duration::from_secs(60);
+
+fn usage() -> ExitCode {
+    eprintln!("usage: ryfaced [--session] [--state-dir DIR] [--no-idle-exit] | --version");
+    ExitCode::from(ryface_proto::ExitCode::Usage.code())
+}
 
 fn main() -> ExitCode {
-    let arg = std::env::args().nth(1);
-    match arg.as_deref() {
-        Some("--version" | "-V") => {
-            println!("ryfaced {}", env!("CARGO_PKG_VERSION"));
-            ExitCode::SUCCESS
+    let mut session = false;
+    let mut state_dir = std::path::PathBuf::from(STATEDIR);
+    let mut idle_exit = true;
+    let mut args = std::env::args().skip(1);
+    while let Some(a) = args.next() {
+        match a.as_str() {
+            "--version" | "-V" => {
+                println!("ryfaced {}", env!("CARGO_PKG_VERSION"));
+                return ExitCode::SUCCESS;
+            }
+            "--session" => {
+                session = true;
+                // development only: no polkit on the session bus (see system::polkit_check)
+                // SAFETY: single-threaded at this point.
+                unsafe { std::env::set_var("RYFACED_SESSION_BUS", "1") };
+            }
+            "--no-idle-exit" => idle_exit = false,
+            "--state-dir" => match args.next() {
+                Some(d) => state_dir = d.into(),
+                None => return usage(),
+            },
+            _ => return usage(),
         }
-        _ => {
-            eprintln!(
-                "ryfaced {}: the daemon is not implemented yet (milestone M3); \
-                 refusing to claim {}",
-                env!("CARGO_PKG_VERSION"),
-                ryface_proto::BUS_NAME
-            );
-            ExitCode::from(ryface_proto::ExitCode::NotImplemented.code())
+    }
+    let cfg = match Config::load(&Sources::default()) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("ryfaced: {e}");
+            return ExitCode::from(ryface_proto::ExitCode::Usage.code());
+        }
+    };
+    let st = Arc::new(state::State::new(cfg, Store::new(state_dir)));
+    st.touch();
+    let conn = {
+        let builder = if session {
+            zbus::blocking::connection::Builder::session()
+        } else {
+            zbus::blocking::connection::Builder::system()
+        };
+        builder
+            .and_then(|b| b.name(ryface_proto::BUS_NAME))
+            .and_then(|b| b.serve_at(ryface_proto::OBJECT_PATH, iface::Face1 { st: st.clone() }))
+            .and_then(|b| b.build())
+    };
+    let _conn = match conn {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("ryfaced: cannot serve {} : {e}", ryface_proto::BUS_NAME);
+            return ExitCode::from(ryface_proto::ExitCode::Internal.code());
+        }
+    };
+    eprintln!(
+        "ryfaced {} ready on the {} bus",
+        env!("CARGO_PKG_VERSION"),
+        if session { "session" } else { "system" }
+    );
+    // Load the models now so the first verification does not pay for it.
+    let warm = st.clone();
+    std::thread::spawn(move || {
+        if let Err(e) = warm.engine() {
+            eprintln!("ryfaced: models: {e}");
+        }
+    });
+    loop {
+        std::thread::sleep(Duration::from_secs(5));
+        let busy = st.active_ops.load(std::sync::atomic::Ordering::SeqCst) > 0;
+        if idle_exit && !busy && st.idle_for() >= IDLE_EXIT {
+            eprintln!("ryfaced: idle, exiting");
+            return ExitCode::SUCCESS;
         }
     }
 }

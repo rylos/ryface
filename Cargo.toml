@@ -6,7 +6,7 @@ default-members = ["crates/*"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.91"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/rylos/ryface"
 authors = ["The ryface contributors"]
@@ -34,6 +34,8 @@ all = { level = "warn", priority = -1 }
 dbg_macro = "warn"
 todo = "warn"
 unwrap_used = "warn"
+# style only; chunks_exact reads clearer for pixel formats
+chunks_exact_to_as_chunks = "allow"
 
 [profile.release]
 lto = "thin"

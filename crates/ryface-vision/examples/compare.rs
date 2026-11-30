@@ -9,7 +9,10 @@ fn load(p: &str) -> Image {
     use zune_jpeg::zune_core::colorspace::ColorSpace;
     use zune_jpeg::zune_core::options::DecoderOptions;
     let bytes = std::fs::read(p).expect("read");
-    let mut d = JpegDecoder::new_with_options(ZCursor::new(&bytes[..]), DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGB));
+    let mut d = JpegDecoder::new_with_options(
+        ZCursor::new(&bytes[..]),
+        DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGB),
+    );
     let px = d.decode().expect("decode");
     let info = d.info().expect("info");
     Image::rgb(info.width as u32, info.height as u32, px).expect("image")
@@ -37,7 +40,16 @@ fn main() {
         let te = t.elapsed();
         println!(
             "{name} ({}, {}, {}, [{:.2}, {:.2}, {:.2}, {:.2}], {:.2})  detect {:?} embed {:?}",
-            img.width, img.height, faces.len(), f.bbox[0], f.bbox[1], f.bbox[2], f.bbox[3], f.score, td, te
+            img.width,
+            img.height,
+            faces.len(),
+            f.bbox[0],
+            f.bbox[1],
+            f.bbox[2],
+            f.bbox[3],
+            f.score,
+            td,
+            te
         );
         feats.push((name, e));
     }

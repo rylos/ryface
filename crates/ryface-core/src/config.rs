@@ -259,7 +259,7 @@ impl Config {
                 "auth.frames_required must be between 1 and 10".into(),
             ));
         }
-        // (no let-chains: MSRV 1.85 matches Debian 13's rustc)
+        // (MSRV 1.91, set by tract)
         if matches!(self.auth.threshold, Threshold::Value(v) if !(0.0..=1.0).contains(&v)) {
             return Err(ConfigError::Invalid(
                 "auth.threshold must be strict, standard, relaxed or a number in 0..1".into(),

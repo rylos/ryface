@@ -2,7 +2,9 @@
 
 pub mod config;
 pub mod devices;
+pub mod manage;
 pub mod preview;
+pub mod test;
 
 use crate::Failure;
 use ryface_core::config::{Config, Sources};

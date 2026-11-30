@@ -23,8 +23,15 @@ fn detector_finds_nothing_in_noise_and_flat_images() {
 #[test]
 fn embedder_outputs_unit_vectors() {
     let emb = Embedder::new().expect("sface");
-    let img = Image::grey(200, 200, (0..200 * 200).map(|i| (i % 251) as u8).collect()).expect("img");
-    let lm = [[80.0, 90.0], [120.0, 90.0], [100.0, 110.0], [85.0, 130.0], [115.0, 130.0]];
+    let img =
+        Image::grey(200, 200, (0..200 * 200).map(|i| (i % 251) as u8).collect()).expect("img");
+    let lm = [
+        [80.0, 90.0],
+        [120.0, 90.0],
+        [100.0, 110.0],
+        [85.0, 130.0],
+        [115.0, 130.0],
+    ];
     let e = emb.embed(&align_face(&img, &lm)).expect("embed");
     assert_eq!(e.len(), 128);
     assert!((cosine(&e, &e) - 1.0).abs() < 1e-4);

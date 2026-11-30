@@ -1,6 +1,7 @@
 //! `ryface`, the command-line interface.
 
 mod cli;
+mod client;
 mod cmd;
 mod term;
 
@@ -93,6 +94,16 @@ fn run(cli: Cli) -> Result<(), Failure> {
         Command::Preview { device, render } => {
             cmd::preview::run(&out, device.device.as_deref(), render)
         }
+        Command::Status => cmd::manage::status(&out),
+        Command::List { user } => cmd::manage::list(&out, &user.user),
+        Command::Remove { user, id } => cmd::manage::remove(&out, &user.user, Some(&id), true),
+        Command::Clear { user } => cmd::manage::remove(&out, &user.user, None, cli.global.yes),
+        Command::Enroll { user, label, .. } => {
+            cmd::manage::enroll(&out, &user.user, label.as_deref())
+        }
+        Command::Test {
+            user, render, once, ..
+        } => cmd::test::run(&out, &user.user, render, once),
         Command::Completions { shell } => {
             let mut cmd = Cli::command();
             clap_complete::generate(shell, &mut cmd, "ryface", &mut std::io::stdout());
@@ -150,7 +161,7 @@ mod tests {
 
     #[test]
     fn unimplemented_commands_use_stable_code() {
-        let cli = Cli::try_parse_from(["ryface", "--json", "test", "--once"]).expect("parse");
+        let cli = Cli::try_parse_from(["ryface", "--json", "bench"]).expect("parse");
         let f = run(cli).expect_err("not implemented");
         assert_eq!(f.code, ExitCode::NotImplemented);
     }
