@@ -26,6 +26,8 @@ every Linux distribution without "strange" changes to the system.**
 - `pam_ryface.so`: must be a normal shared object loaded by the system's libpam, so it is
   built per target: against glibc with a low baseline (glibc 2.28, like manylinux_2_28) for
   the generic tarball, against musl for Alpine/Void-musl, and natively by distro packages.
+  On musl the module needs `RUSTFLAGS="-C target-feature=-crt-static"`: musl targets link
+  statically by default and cargo then silently skips `cdylib` outputs (found by the Alpine CI job).
   Only libc and libpam are linked; checked in CI.
 - No runtime dependencies besides libc, libpam and a D-Bus system bus. TPM support (phase 2)
   is loaded with `dlopen` when `libtss2-esys` is present and simply unavailable otherwise.

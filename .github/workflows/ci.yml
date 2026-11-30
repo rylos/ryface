@@ -14,7 +14,7 @@ jobs:
     name: fmt, clippy, test
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -27,7 +27,7 @@ jobs:
     name: MSRV (1.85)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@1.85
       - run: sudo apt-get update && sudo apt-get install -y libpam0g-dev
       - run: cargo check --workspace
@@ -36,7 +36,7 @@ jobs:
     name: cargo-deny
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: EmbarkStudios/cargo-deny-action@v2
 
   release-build:
@@ -47,7 +47,7 @@ jobs:
       matrix:
         target: [x86_64-unknown-linux-gnu, x86_64-unknown-linux-musl]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -66,6 +66,8 @@ jobs:
     name: install on ${{ matrix.name }}
     runs-on: ubuntu-latest
     container: ${{ matrix.image }}
+    env:
+      RUSTFLAGS: -D warnings ${{ matrix.rustflags }}
     strategy:
       fail-fast: false
       matrix:
@@ -88,13 +90,16 @@ jobs:
           - name: Alpine (musl)
             image: alpine:latest
             deps: apk add --no-cache build-base linux-pam-dev curl pkgconf bash binutils
+            # musl targets link statically by default and silently skip cdylibs;
+            # the PAM module must be a real shared object loaded by libpam.
+            rustflags: -C target-feature=-crt-static
           - name: Void Linux (glibc)
             image: ghcr.io/void-linux/void-glibc-full:latest
             deps: xbps-install -Syu xbps && xbps-install -y base-devel pam-devel curl pkg-config
     steps:
       - name: install build dependencies
         run: ${{ matrix.deps }}
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: install Rust
         run: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
       - name: build

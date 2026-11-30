@@ -9,7 +9,6 @@ edition = "2024"
 rust-version = "1.85"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/rylos/ryface"
-homepage = "https://github.com/rylos/ryface"
 authors = ["The ryface contributors"]
 
 [workspace.dependencies]
