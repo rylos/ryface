@@ -189,9 +189,23 @@ fn install(args: &[String]) -> Result<()> {
         &dest(&format!("{pam_moduledir}/pam_ryface.so")),
         0o755,
     )?;
-    copy(
-        &data.join("config.toml"),
+    // The vendor file is a commented reference: the defaults are built into the binaries,
+    // and an active copy here would override the enrolment calibration.
+    let defaults = fs::read_to_string(data.join("config.toml")).map_err(|e| e.to_string())?;
+    let mut reference = String::from(
+        "# ryface defaults, for reference only: they are built into the binaries.\n\
+         # Override in /etc/ryface/config.toml or /etc/ryface/config.d/*.toml.\n#\n",
+    );
+    for line in defaults.lines() {
+        if !line.trim().is_empty() && !line.trim_start().starts_with('#') {
+            reference.push_str("# ");
+        }
+        reference.push_str(line);
+        reference.push('\n');
+    }
+    write(
         &dest(&format!("{prefix}/share/ryface/config.toml")),
+        reference.as_bytes(),
         0o644,
     )?;
     copy(
