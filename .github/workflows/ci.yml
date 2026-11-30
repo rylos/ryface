@@ -110,9 +110,29 @@ jobs:
         run: |
           . "$HOME/.cargo/env"
           mkdir -p /etc/pam.d
+          printf 'auth required pam_deny.so\naccount required pam_permit.so\n' > /etc/pam.d/ryface-ci
           before=$(find /etc/pam.d -type f -exec sha256sum {} + | sort | sha256sum)
           cargo xtask install --prefix /usr --no-build
           after=$(find /etc/pam.d -type f -exec sha256sum {} + | sort | sha256sum)
           test "$before" = "$after"
           /usr/bin/ryface --version
-          /usr/bin/ryface --json status || test $? -eq 11
+          /usr/bin/ryface config validate
+          /usr/bin/ryface --json devices
+          /usr/bin/ryface pam status
+          # no system bus in the container: the documented exit code 5 is expected
+          /usr/bin/ryface --json status || test $? -eq 5
+          # enable then disable: Debian goes through pam-auth-update, others edit the file;
+          # authselect systems are refused on purpose (custom profile needed)
+          if [ -f /etc/authselect/authselect.conf ]; then exit 0; fi
+          /usr/bin/ryface pam enable ryface-ci
+          if command -v pam-auth-update >/dev/null; then
+            grep -q pam_ryface.so /etc/pam.d/common-auth
+          else
+            grep -q pam_ryface.so /etc/pam.d/ryface-ci
+          fi
+          /usr/bin/ryface pam disable --all
+          if grep -rq pam_ryface.so /etc/pam.d; then echo "ryface left in PAM"; exit 1; fi
+          if ! command -v pam-auth-update >/dev/null; then
+            after2=$(find /etc/pam.d -type f -exec sha256sum {} + | sort | sha256sum)
+            test "$before" = "$after2"
+          fi
