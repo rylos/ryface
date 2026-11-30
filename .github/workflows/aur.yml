@@ -37,3 +37,7 @@ jobs:
           test -f /usr/lib/security/pam_ryface.so
           if grep -rq pam_ryface.so /etc/pam.d; then echo "package edited PAM"; exit 1; fi
           namcap /home/builder/pkg/*.pkg.tar.zst || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.pkg == 'arch' && 'ryface' || 'ryface-git' }}-pkg
+          path: /home/builder/pkg/*.pkg.tar.zst
