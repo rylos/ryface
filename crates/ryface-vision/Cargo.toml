@@ -9,6 +9,12 @@ repository.workspace = true
 authors.workspace = true
 
 [dependencies]
+ryface-models.workspace = true
+thiserror.workspace = true
+tract-onnx = "0.23"
+
+[dev-dependencies]
+zune-jpeg = "0.5"
 
 [lints]
 workspace = true

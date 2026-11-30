@@ -101,7 +101,7 @@ pub enum ThresholdLevel {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Liveness {
-    Off,
+    // No `off`: a photo must never unlock (decision D-NOPHOTO).
     Standard,
     Strict,
 }

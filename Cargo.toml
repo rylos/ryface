@@ -41,3 +41,8 @@ codegen-units = 1
 strip = true
 # panic stays "unwind": pam_ryface runs inside sudo/greeters, a panic must be
 # caught at the FFI boundary instead of aborting the host process.
+
+# Dependencies (tract, the models) are optimised in debug builds too: inference in a
+# debug build would otherwise take seconds per frame.
+[profile.dev.package."*"]
+opt-level = 2

@@ -7,8 +7,12 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
+include = ["src/**", "build.rs", "../../models/*.onnx", "../../models/LICENSE.*"]
 
 [dependencies]
+
+[build-dependencies]
+sha2 = "0.10"
 
 [lints]
 workspace = true

@@ -13,7 +13,7 @@ rotate = 0              # clockwise degrees: 0, 90, 180, 270
 timeout_ms = 4000
 frames_required = 2
 threshold = "standard"   # strict | standard | relaxed | <number>
-liveness = "standard"    # off | standard | strict
+liveness = "standard"    # standard | strict (cannot be turned off: a photo must never unlock)
 lid_closed = "unavailable"
 lockout_after = 5
 

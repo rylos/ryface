@@ -28,6 +28,10 @@ Howdy.
 
 ## 3. Liveness design (phase 1)
 
+**Hard requirement (D-NOPHOTO, 2026-11-30):** a photo, printed or on a screen, must never
+unlock, exactly like Windows Hello. Liveness is not optional on the authentication path.
+
+
 Fused score from independent signals; each is cheap:
 
 1. **Emitter differential** — on cameras that alternate emitter frames (OV7251, many UVC IR

@@ -66,6 +66,23 @@ test as an automated job (planned with M4 as `cargo xtask pam-test`).
 Pending: native OV7251 source for the Surface (nb-marco offline on 2026-11-30, cannot be
 tested); the v4l2loopback bridge keeps working meanwhile since ryface reads any GREY node.
 
-## Next: M2 — models
+## M2 — models (in progress)
 
-YuNet detection + alignment, recognizers in tract, comparison with Python dlib on pc-work.
+- Models in `models/` with `MODELS.md` (provenance, license, SHA-256); `ryface-models`
+  embeds them and its build script refuses a file whose hash differs. Licenses verified
+  upstream: YuNet MIT, SFace Apache-2.0.
+- `ryface-vision`: YuNet detector and SFace embedder on tract (pure Rust, CPU), Umeyama
+  similarity alignment to the ArcFace 112×112 template, bilinear warp.
+- YuNet's 2023mar export records 640×640 shapes for every tensor: loaded with
+  `with_ignore_value_info` so plans are built for the camera's resolution (cached per size).
+- Checked against OpenCV 5.1 (`FaceDetectorYN` + `FaceRecognizerSF`) on six public-domain
+  portraits: boxes within 0.5 px, cosine similarities within ±0.03; same person 0.80–0.84,
+  different people ≤ 0.27 (SFace's documented threshold 0.363). Timings on the Ryzen 1800X:
+  embedding 41 ms, detection ~200 ms on 960×1200 including plan creation.
+- Decision D-RECOG settled: SFace + YuNet; dlib ResNet and Howdy import dropped.
+- Decision D-NOPHOTO (Marco, 2026-11-30): a photo must never unlock; liveness `off` removed
+  from the configuration.
+
+## Next
+
+Pipeline on live IR frames, daemon, enrolment.
