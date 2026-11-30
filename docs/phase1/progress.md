@@ -143,9 +143,22 @@ tested); the v4l2loopback bridge keeps working meanwhile since ryface reads any 
   lock screen. Camera pinned with `ryface config set camera.device by-path:…` because the
   two identical cameras make by-id ambiguous.
 
-Waiting for Marco (needs a person in front of the camera): enrolment on the system
-daemon, live test, the photo/phone attack protocol (M5), then removing Howdy (M6).
+- Calibration at first enrolment (2026-11-30): distance, sharpness and brightness measured
+  on 12 samples and written to `/var/lib/ryface/calibration.toml`; `[quality]` and
+  `[liveness]` configurable, similarity and liveness only above their floors. Enrolment on
+  the system daemon done by Marco.
+
+## M6 rollout on pc-work (2026-11-30)
+
+- Howdy removed from `sudo`, `polkit-1`, `system-local-login`; `sddm` switched from Howdy to
+  ryface (same position, after `pam_unix try_first_pass`). `kde` and `login` include
+  `system-local-login`, run0 authorizes through polkit.
+- `polkit-agent-helper@` drop-in (`PrivateDevices=no` …) removed; `howdy-git` and
+  `python-dlib-cuda` uninstalled. Backups in `/var/lib/ryface/pam-backup/pre-howdy-removal-20261130/`.
+- Verified by Marco: rbw-enhanced unlock through polkit (sandboxed helper, no drop-in):
+  match, similarity 0.71, live, 315 ms. Noctalia lock screen: match, 0.73, live, 263 ms.
 
 ## Next
 
-Pipeline on live IR frames, daemon, enrolment.
+- M5: photo and phone attack protocol (≥50 attempts each, 0 accepts).
+- SDDM greeter check at next login; native OV7251 source for nb-marco.
