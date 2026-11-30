@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/rylos/ryface/schema/cli/v1/error.json",
+  "title": "ryface CLI error (v1)",
+  "description": "Printed on stderr by `ryface --json` when a command fails. The process exit status matches `code`.",
+  "type": "object",
+  "required": ["v", "kind", "code", "message"],
+  "properties": {
+    "v": { "const": 1 },
+    "kind": { "const": "error" },
+    "code": {
+      "enum": ["no_match", "usage", "spoof", "unavailable", "daemon_unreachable",
+               "permission_denied", "locked_out", "internal", "not_implemented"]
+    },
+    "message": { "type": "string", "description": "Human-readable, may be localised. Do not parse." }
+  },
+  "additionalProperties": true
+}

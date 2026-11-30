@@ -1,0 +1,5 @@
+[D-BUS Service]
+Name=org.ryface.Face1
+Exec=@LIBEXECDIR@/ryfaced
+User=ryface
+SystemdService=ryfaced.service

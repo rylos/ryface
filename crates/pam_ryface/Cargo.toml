@@ -1,0 +1,19 @@
+[package]
+name = "pam_ryface"
+description = "PAM module of ryface: a thin client of the ryfaced daemon"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+ryface-proto.workspace = true
+nonstick.workspace = true
+
+[lints]
+workspace = true

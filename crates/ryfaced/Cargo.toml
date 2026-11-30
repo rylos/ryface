@@ -1,0 +1,15 @@
+[package]
+name = "ryfaced"
+description = "ryface daemon: owns the camera and answers verification requests over D-Bus"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+ryface-proto.workspace = true
+
+[lints]
+workspace = true

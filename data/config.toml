@@ -1,0 +1,23 @@
+# ryface vendor defaults. Do not edit: this file belongs to the package.
+# Override any value in /etc/ryface/config.toml or /etc/ryface/config.d/*.toml.
+
+[camera]
+device = "auto"          # auto picks the IR node; or "/dev/video2", or "by-id:<name>"
+fallback_rgb = false     # allow RGB-only cameras (weak, see docs)
+emitter = "auto"         # auto | uvc-xu | none
+warmup_frames = "auto"
+
+[auth]
+timeout_ms = 4000
+frames_required = 2
+threshold = "standard"   # strict | standard | relaxed | <number>
+liveness = "standard"    # off | standard | strict
+lid_closed = "unavailable"
+lockout_after = 5
+
+[services]
+# Per PAM service policy: allow | unlock-only | deny. Services not listed: allow.
+
+[privacy]
+snapshots_on_failure = false
+keep_enrolment_images = false

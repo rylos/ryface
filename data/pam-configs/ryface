@@ -1,0 +1,8 @@
+Name: Face authentication (ryface)
+Default: no
+Priority: 260
+Auth-Type: Primary
+Auth:
+	[success=end default=ignore]	pam_ryface.so
+Auth-Initial:
+	[success=end default=ignore]	pam_ryface.so

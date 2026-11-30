@@ -1,0 +1,113 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
+
+jobs:
+  check:
+    name: fmt, clippy, test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - run: sudo apt-get update && sudo apt-get install -y libpam0g-dev
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets
+      - run: cargo test --workspace
+
+  msrv:
+    name: MSRV (1.85)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.85
+      - run: sudo apt-get update && sudo apt-get install -y libpam0g-dev
+      - run: cargo check --workspace
+
+  deny:
+    name: cargo-deny
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+
+  release-build:
+    name: release build + dependency check (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [x86_64-unknown-linux-gnu, x86_64-unknown-linux-musl]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - run: sudo apt-get update && sudo apt-get install -y libpam0g-dev musl-tools
+      - name: build (gnu: all artifacts)
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        run: cargo build --release --target ${{ matrix.target }} -p ryface -p ryfaced -p pam_ryface
+      - name: build (musl: static CLI and daemon)
+        if: matrix.target == 'x86_64-unknown-linux-musl'
+        run: cargo build --release --target ${{ matrix.target }} -p ryface -p ryfaced
+      - run: cargo xtask check-deps --target ${{ matrix.target }}
+
+  # Portability matrix (docs/phase0/07-portability.md § 4): build and install on each
+  # distribution, then prove that installing never touches /etc/pam.d.
+  distro:
+    name: install on ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Arch Linux
+            image: archlinux:latest
+            deps: pacman -Syu --noconfirm --needed base-devel pam curl
+          - name: Debian 13
+            image: debian:trixie
+            deps: apt-get update && apt-get install -y build-essential libpam0g-dev curl pkg-config
+          - name: Ubuntu 26.04
+            image: ubuntu:26.04
+            deps: apt-get update && apt-get install -y build-essential libpam0g-dev curl pkg-config
+          - name: Fedora
+            image: fedora:latest
+            deps: dnf install -y gcc pam-devel curl pkgconf-pkg-config findutils
+          - name: openSUSE Tumbleweed
+            image: opensuse/tumbleweed:latest
+            deps: zypper --non-interactive install gcc pam-devel curl pkg-config findutils
+          - name: Alpine (musl)
+            image: alpine:latest
+            deps: apk add --no-cache build-base linux-pam-dev curl pkgconf bash binutils
+          - name: Void Linux (glibc)
+            image: ghcr.io/void-linux/void-glibc-full:latest
+            deps: xbps-install -Syu xbps && xbps-install -y base-devel pam-devel curl pkg-config
+    steps:
+      - name: install build dependencies
+        run: ${{ matrix.deps }}
+      - uses: actions/checkout@v4
+      - name: install Rust
+        run: curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+      - name: build
+        run: . "$HOME/.cargo/env" && cargo build --release -p ryface -p ryfaced -p pam_ryface
+      - name: dependency check
+        run: . "$HOME/.cargo/env" && cargo xtask check-deps
+      - name: install and verify /etc/pam.d is untouched
+        run: |
+          . "$HOME/.cargo/env"
+          mkdir -p /etc/pam.d
+          before=$(find /etc/pam.d -type f -exec sha256sum {} + | sort | sha256sum)
+          cargo xtask install --prefix /usr --no-build
+          after=$(find /etc/pam.d -type f -exec sha256sum {} + | sort | sha256sum)
+          test "$before" = "$after"
+          /usr/bin/ryface --version
+          /usr/bin/ryface --json status || test $? -eq 11

@@ -1,0 +1,12 @@
+[package]
+name = "xtask"
+description = "Build, install and check tasks for ryface (cargo xtask ...)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+
+[lints]
+workspace = true

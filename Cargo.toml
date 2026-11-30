@@ -1,0 +1,44 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "xtask"]
+default-members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/rylos/ryface"
+homepage = "https://github.com/rylos/ryface"
+authors = ["The ryface contributors"]
+
+[workspace.dependencies]
+ryface-proto = { path = "crates/ryface-proto", version = "0.1.0" }
+ryface-camera = { path = "crates/ryface-camera", version = "0.1.0" }
+ryface-vision = { path = "crates/ryface-vision", version = "0.1.0" }
+ryface-models = { path = "crates/ryface-models", version = "0.1.0" }
+ryface-core = { path = "crates/ryface-core", version = "0.1.0" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+clap = { version = "4.6", features = ["derive", "env", "wrap_help"] }
+clap_complete = "4.6"
+clap_mangen = "0.2"
+nonstick = { version = "0.1.2", default-features = false, features = ["link"] }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+unwrap_used = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+# panic stays "unwind": pam_ryface runs inside sudo/greeters, a panic must be
+# caught at the FFI boundary instead of aborting the host process.
