@@ -107,9 +107,12 @@ fn run(cli: Cli) -> Result<(), Failure> {
         Command::List { user } => cmd::manage::list(&out, &user.user),
         Command::Remove { user, id } => cmd::manage::remove(&out, &user.user, Some(&id), true),
         Command::Clear { user } => cmd::manage::remove(&out, &user.user, None, cli.global.yes),
-        Command::Enroll { user, label, .. } => {
-            cmd::manage::enroll(&out, &user.user, label.as_deref())
-        }
+        Command::Enroll {
+            user,
+            label,
+            calibrate,
+            ..
+        } => cmd::manage::enroll(&out, &user.user, label.as_deref(), calibrate),
         Command::Test {
             user, render, once, ..
         } => cmd::test::run(&out, &user.user, render, once),

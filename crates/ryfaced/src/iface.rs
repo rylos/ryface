@@ -115,12 +115,14 @@ impl Face1 {
         reply(r)
     }
 
-    /// Captures a new face model. Root for anyone; a user for themselves after polkit
+    /// Captures a new face model; `calibrate` forces the quality calibration, which also
+    /// runs by itself the first time or when the camera changed. Root for anyone; a user for themselves after polkit
     /// `org.ryface.enroll-self` (password re-authentication). Returns the model id.
     async fn enroll(
         &self,
         user: String,
         label: String,
+        calibrate: bool,
         #[zbus(header)] hdr: zbus::message::Header<'_>,
         #[zbus(connection)] conn: &zbus::Connection,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
@@ -138,7 +140,7 @@ impl Face1 {
         let name = call.target.name.clone();
         let emitter = emitter.to_owned();
         let res = unblock(move || {
-            st.enroll(uid, &label, &|hint, done, total| {
+            st.enroll(uid, &label, calibrate, &|hint, done, total| {
                 let _ =
                     async_io::block_on(Face1::enroll_progress(&emitter, &name, hint, done, total));
             })
@@ -294,6 +296,8 @@ impl Face1 {
             "models": ryface_models::ALL.iter().map(|m| serde_json::json!({"id": m.id, "license": m.license})).collect::<Vec<_>>(),
             "camera": selected.map(|c| serde_json::json!({"path": c.path, "stable_name": c.stable_name(), "card": c.card, "kind": c.kind})),
             "threshold": self.st.threshold(),
+            "quality": self.st.cfg().quality,
+            "calibration": self.st.cfg().calibration.clone(),
             "liveness": self.st.liveness_thresholds(),
             "timeout_ms": self.st.cfg().auth.timeout_ms,
             "user": call.target.name,

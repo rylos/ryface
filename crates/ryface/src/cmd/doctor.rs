@@ -228,7 +228,7 @@ pub fn setup(out: &Output) -> Result<(), Failure> {
         ));
     }
     println!("\n2. Enrolling your face\n");
-    super::manage::enroll(out, &None, Some("default"))?;
+    super::manage::enroll(out, &None, Some("default"), false)?;
     println!("\n3. Enable face login (your password keeps working):\n");
     println!(
         "   sudo ryface pam enable sudo polkit-1           # sudo, run0 and authentication dialogs"

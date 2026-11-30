@@ -40,7 +40,10 @@ pub struct Observation {
     pub faces: usize,
     pub face: Option<FaceBox>,
     pub reject: Option<Reject>,
+    /// Quality of the chosen face when it passed the gate.
     pub quality: Option<Quality>,
+    /// Measured quality of the largest face, also when it was rejected.
+    pub metrics: Option<Quality>,
     /// Similarity to the enrolled templates, when matching.
     pub score: Option<f32>,
     pub liveness: Option<Sample>,
@@ -120,6 +123,7 @@ impl Tracker {
             face: None,
             reject: None,
             quality: None,
+            metrics: None,
             score: None,
             liveness: None,
             embedding: None,
@@ -158,8 +162,12 @@ impl Tracker {
             });
         }
         match quality::assess(&img, &faces, &self.limits, self.reject_multiple) {
-            Err(r) => obs.reject = Some(r),
+            Err((r, m)) => {
+                obs.reject = Some(r);
+                obs.metrics = m;
+            }
             Ok((face, q)) => {
+                obs.metrics = Some(q);
                 obs.face = Some(FaceBox::from(&face));
                 obs.quality = Some(q);
                 // Unlit frames are poor for recognition: embed lit/unknown ones only.
@@ -307,6 +315,7 @@ mod tests {
             faces: 1,
             face: None,
             reject: None,
+            metrics: None,
             quality: Some(Quality {
                 eye_distance: 60.0,
                 brightness: 100.0,

@@ -18,6 +18,12 @@ pub const DATADIR: &str = match option_env!("RYFACE_DATADIR") {
     None => "/usr/share/ryface",
 };
 
+/// State directory of the daemon (`RYFACE_STATEDIR` at build time).
+pub const STATEDIR: &str = match option_env!("RYFACE_STATEDIR") {
+    Some(d) => d,
+    None => "/var/lib/ryface",
+};
+
 /// Admin configuration directory (`RYFACE_SYSCONFDIR` at build time).
 pub const SYSCONFDIR: &str = match option_env!("RYFACE_SYSCONFDIR") {
     Some(d) => d,
@@ -32,6 +38,61 @@ pub struct Config {
     #[serde(default)]
     pub services: std::collections::BTreeMap<String, ServicePolicy>,
     pub privacy: PrivacyConfig,
+    pub quality: QualityConfig,
+    pub liveness: LivenessConfig,
+    /// Written by the enrolment calibration (state directory), informational.
+    #[serde(default)]
+    pub calibration: Option<CalibrationInfo>,
+}
+
+/// Face quality gate. Normally set by the calibration that runs with the first
+/// enrolment; edit only if you know why.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct QualityConfig {
+    /// Minimum distance between the eyes in pixels (smaller = farther away).
+    pub min_eye_distance: f32,
+    /// Maximum eye distance as a fraction of the image width (too close).
+    pub max_eye_distance_ratio: f32,
+    pub min_brightness: f32,
+    pub max_brightness: f32,
+    /// Minimum Laplacian standard deviation on the face (focus / motion blur).
+    pub min_sharpness: f32,
+    pub max_yaw: f32,
+    pub max_pitch: f32,
+}
+
+/// Liveness thresholds. They can only be raised above the built-in minimums
+/// (decision D-NOPHOTO): lower values are refused.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LivenessConfig {
+    pub min_response: f32,
+    pub min_relief: f32,
+    pub min_curvature: f32,
+}
+
+/// Built-in liveness minimums; configuration may only be stricter.
+pub const LIVENESS_FLOOR: LivenessConfig = LivenessConfig {
+    min_response: 1.12,
+    min_relief: 1.08,
+    min_curvature: 0.035,
+};
+
+/// Lowest similarity threshold accepted in the configuration.
+pub const THRESHOLD_FLOOR: f32 = 0.40;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CalibrationInfo {
+    /// Camera the values were measured with (stable name).
+    pub camera: String,
+    /// Unix seconds.
+    pub date: u64,
+    pub eye_distance: f32,
+    pub sharpness: f32,
+    pub brightness: f32,
+    pub samples: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -147,6 +208,8 @@ pub enum ConfigError {
 #[derive(Debug, Clone)]
 pub struct Sources {
     pub vendor: PathBuf,
+    /// Written by the enrolment calibration; admin files still win over it.
+    pub calibration: PathBuf,
     pub admin: PathBuf,
     pub dropin_dir: PathBuf,
 }
@@ -155,6 +218,7 @@ impl Default for Sources {
     fn default() -> Self {
         Self {
             vendor: Path::new(DATADIR).join("config.toml"),
+            calibration: Path::new(STATEDIR).join("calibration.toml"),
             admin: Path::new(SYSCONFDIR).join("config.toml"),
             dropin_dir: Path::new(SYSCONFDIR).join("config.d"),
         }
@@ -264,10 +328,33 @@ impl Config {
                 "auth.frames_required must be between 1 and 10".into(),
             ));
         }
-        // (MSRV 1.91, set by tract)
-        if matches!(self.auth.threshold, Threshold::Value(v) if !(0.0..=1.0).contains(&v)) {
+        if matches!(self.auth.threshold, Threshold::Value(v) if !(THRESHOLD_FLOOR..=1.0).contains(&v))
+        {
+            return Err(ConfigError::Invalid(format!(
+                "auth.threshold must be strict, standard, relaxed or a number between {THRESHOLD_FLOOR} and 1"
+            )));
+        }
+        let l = &self.liveness;
+        let f = LIVENESS_FLOOR;
+        if l.min_response < f.min_response
+            || l.min_relief < f.min_relief
+            || l.min_curvature < f.min_curvature
+        {
+            return Err(ConfigError::Invalid(format!(
+                "liveness thresholds cannot be lower than the built-in minimums (response {}, relief {}, curvature {}): a photo must never unlock",
+                f.min_response, f.min_relief, f.min_curvature
+            )));
+        }
+        let q = &self.quality;
+        if q.min_eye_distance < 10.0
+            || q.min_sharpness < 0.0
+            || q.min_brightness < 0.0
+            || q.max_brightness > 255.0
+            || q.max_yaw > 0.8
+            || q.max_pitch > 1.0
+        {
             return Err(ConfigError::Invalid(
-                "auth.threshold must be strict, standard, relaxed or a number in 0..1".into(),
+                "quality limits out of range (min_eye_distance >= 10, brightness 0..255, max_yaw <= 0.8, max_pitch <= 1)".into(),
             ));
         }
         Ok(())
@@ -311,6 +398,42 @@ mod tests {
         assert!(!c.camera.fallback_rgb); // kept from defaults
         assert_eq!(c.auth.threshold, Threshold::Value(0.42));
         assert_eq!(c.service_policy("sddm"), ServicePolicy::UnlockOnly);
+    }
+
+    #[test]
+    fn security_floors_are_enforced() {
+        let low = Config::from_tables(vec![
+            ("d".into(), DEFAULTS.into()),
+            ("o".into(), "[liveness]\nmin_relief = 1.0\n".into()),
+        ]);
+        assert!(low.expect_err("refused").to_string().contains("photo"));
+        let ok = Config::from_tables(vec![
+            ("d".into(), DEFAULTS.into()),
+            ("o".into(), "[liveness]\nmin_relief = 1.2\n".into()),
+        ]);
+        assert_eq!(ok.expect("stricter is fine").liveness.min_relief, 1.2);
+        assert!(
+            Config::from_tables(vec![
+                ("d".into(), DEFAULTS.into()),
+                ("o".into(), "[auth]\nthreshold = 0.2\n".into())
+            ])
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn calibration_layer_sits_below_admin() {
+        let c = Config::from_tables(vec![
+            ("d".into(), DEFAULTS.into()),
+            (
+                "cal".into(),
+                "[quality]\nmin_eye_distance = 16.0\nmin_sharpness = 2.0\n".into(),
+            ),
+            ("admin".into(), "[quality]\nmin_sharpness = 4.0\n".into()),
+        ])
+        .expect("valid");
+        assert_eq!(c.quality.min_eye_distance, 16.0);
+        assert_eq!(c.quality.min_sharpness, 4.0);
     }
 
     #[test]

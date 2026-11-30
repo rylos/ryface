@@ -94,6 +94,7 @@ impl Client {
         &self,
         user: &str,
         label: &str,
+        calibrate: bool,
         progress: impl Fn(&str, u32, u32) + Send + 'static,
     ) -> Result<String, Failure> {
         let proxy = zbus::blocking::Proxy::new(&self.conn, BUS_NAME, OBJECT_PATH, INTERFACE)
@@ -108,7 +109,7 @@ impl Client {
                 }
             }
         });
-        self.call("Enroll", &(user, label))
+        self.call("Enroll", &(user, label, calibrate))
     }
 
     /// Opens the live test stream.

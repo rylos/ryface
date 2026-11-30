@@ -119,7 +119,12 @@ pub fn remove(
     Ok(())
 }
 
-pub fn enroll(out: &Output, u: &Option<String>, label: Option<&str>) -> Result<(), Failure> {
+pub fn enroll(
+    out: &Output,
+    u: &Option<String>,
+    label: Option<&str>,
+    calibrate: bool,
+) -> Result<(), Failure> {
     let _agent = crate::polkit_agent::start();
     let c = Client::connect(Duration::from_secs(120))?;
     let json = out.json;
@@ -129,7 +134,7 @@ pub fn enroll(out: &Output, u: &Option<String>, label: Option<&str>) -> Result<(
             "Look at the camera from your usual distance. Liveness is checked: photos and screens are refused."
         );
     }
-    let id = c.enroll(&user(u), label.unwrap_or("default"), move |hint, done, total| {
+    let id = c.enroll(&user(u), label.unwrap_or("default"), calibrate, move |hint, done, total| {
         if json {
             println!("{}", serde_json::json!({"v": 1, "kind": "progress", "hint": hint, "done": done, "total": total}));
         } else if !quiet {

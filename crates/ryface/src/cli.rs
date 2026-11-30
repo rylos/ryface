@@ -78,6 +78,10 @@ pub enum Command {
         /// Label for this face model (e.g. "glasses").
         #[arg(long, short)]
         label: Option<String>,
+        /// Measure distance, focus and light again before enrolling (it runs by itself the
+        /// first time and when the camera changes).
+        #[arg(long)]
+        calibrate: bool,
         #[command(flatten)]
         device: DeviceArg,
         #[arg(long, value_enum, default_value_t = Render::Auto)]

@@ -52,6 +52,22 @@ impl Thresholds {
     }
 }
 
+/// Effective thresholds: the configured values (never below the built-in floor, which
+/// the configuration loader enforces), raised further in `strict` mode.
+pub fn effective(cfg: &crate::config::LivenessConfig, strict: bool) -> Thresholds {
+    let base = if strict {
+        Thresholds::strict()
+    } else {
+        Thresholds::standard()
+    };
+    Thresholds {
+        min_response: base.min_response.max(cfg.min_response),
+        min_relief: base.min_relief.max(cfg.min_relief),
+        min_curvature: base.min_curvature.max(cfg.min_curvature),
+        min_samples: base.min_samples,
+    }
+}
+
 /// Regions of the 112×112 aligned template (x0, y0, x1, y1).
 const NOSE: (usize, usize, usize, usize) = (46, 48, 66, 78);
 const CHEEK_R: (usize, usize, usize, usize) = (14, 56, 30, 86);

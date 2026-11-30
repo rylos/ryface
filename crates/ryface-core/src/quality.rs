@@ -56,6 +56,20 @@ pub struct Limits {
     pub max_pitch: f32,
 }
 
+impl From<&crate::config::QualityConfig> for Limits {
+    fn from(q: &crate::config::QualityConfig) -> Self {
+        Self {
+            min_eye_distance: q.min_eye_distance,
+            max_eye_distance_ratio: q.max_eye_distance_ratio,
+            min_brightness: q.min_brightness,
+            max_brightness: q.max_brightness,
+            min_sharpness: q.min_sharpness,
+            max_yaw: q.max_yaw,
+            max_pitch: q.max_pitch,
+        }
+    }
+}
+
 impl Default for Limits {
     fn default() -> Self {
         Self {
@@ -77,44 +91,41 @@ pub fn assess(
     faces: &[Face],
     limits: &Limits,
     reject_multiple: bool,
-) -> Result<(Face, Quality), Reject> {
+) -> Result<(Face, Quality), (Reject, Option<Quality>)> {
     let mut sorted: Vec<&Face> = faces.iter().collect();
     sorted.sort_by(|a, b| b.area().total_cmp(&a.area()));
-    let face = **sorted.first().ok_or(Reject::NoFace)?;
-    if reject_multiple && sorted.get(1).is_some_and(|f| f.area() > face.area() * 0.5) {
-        return Err(Reject::MultipleFaces);
-    }
-    let eye = face.eye_distance();
-    if eye < limits.min_eye_distance {
-        return Err(Reject::TooFar);
-    }
-    if eye > img.width as f32 * limits.max_eye_distance_ratio {
-        return Err(Reject::TooClose);
-    }
+    let face = **sorted.first().ok_or((Reject::NoFace, None))?;
+    // Measure everything first, so a rejected frame still reports its numbers.
     let [x, y, w, h] = face.bbox;
-    let brightness = img.mean_in(x + w * 0.2, y + h * 0.2, w * 0.6, h * 0.6);
-    if brightness < limits.min_brightness {
-        return Err(Reject::TooDark);
-    }
-    if brightness > limits.max_brightness {
-        return Err(Reject::TooBright);
-    }
     let (yaw, pitch) = pose(&face);
-    let sharpness = laplacian_std(img, x + w * 0.2, y + h * 0.2, w * 0.6, h * 0.6);
     let q = Quality {
-        eye_distance: eye,
-        brightness,
-        sharpness,
+        eye_distance: face.eye_distance(),
+        brightness: img.mean_in(x + w * 0.2, y + h * 0.2, w * 0.6, h * 0.6),
+        sharpness: laplacian_std(img, x + w * 0.2, y + h * 0.2, w * 0.6, h * 0.6),
         yaw,
         pitch,
     };
-    if sharpness < limits.min_sharpness {
-        return Err(Reject::Blurry);
+    let reject = if reject_multiple && sorted.get(1).is_some_and(|f| f.area() > face.area() * 0.5) {
+        Some(Reject::MultipleFaces)
+    } else if q.eye_distance < limits.min_eye_distance {
+        Some(Reject::TooFar)
+    } else if q.eye_distance > img.width as f32 * limits.max_eye_distance_ratio {
+        Some(Reject::TooClose)
+    } else if q.brightness < limits.min_brightness {
+        Some(Reject::TooDark)
+    } else if q.brightness > limits.max_brightness {
+        Some(Reject::TooBright)
+    } else if q.sharpness < limits.min_sharpness {
+        Some(Reject::Blurry)
+    } else if yaw.abs() > limits.max_yaw || pitch.abs() > limits.max_pitch {
+        Some(Reject::NotFrontal)
+    } else {
+        None
+    };
+    match reject {
+        Some(r) => Err((r, Some(q))),
+        None => Ok((face, q)),
     }
-    if yaw.abs() > limits.max_yaw || pitch.abs() > limits.max_pitch {
-        return Err(Reject::NotFrontal);
-    }
-    Ok((face, q))
 }
 
 /// Yaw from the nose position between the eyes, pitch from nose height between the eye
@@ -189,15 +200,21 @@ mod tests {
     fn rejects_small_and_dark() {
         let img = Image::grey(480, 360, vec![10; 480 * 360]).expect("img");
         assert_eq!(
-            assess(&img, &[face(150.0, 0.5)], &Limits::default(), false).err(),
+            assess(&img, &[face(150.0, 0.5)], &Limits::default(), false)
+                .err()
+                .map(|e| e.0),
             Some(Reject::TooFar)
         );
         assert_eq!(
-            assess(&img, &[face(150.0, 1.0)], &Limits::default(), false).err(),
+            assess(&img, &[face(150.0, 1.0)], &Limits::default(), false)
+                .err()
+                .map(|e| e.0),
             Some(Reject::TooDark)
         );
         assert_eq!(
-            assess(&img, &[], &Limits::default(), false).err(),
+            assess(&img, &[], &Limits::default(), false)
+                .err()
+                .map(|e| e.0),
             Some(Reject::NoFace)
         );
     }

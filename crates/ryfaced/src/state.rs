@@ -3,6 +3,7 @@
 use ryface_camera::Camera;
 use ryface_core::config::Config;
 use ryface_core::liveness::Thresholds;
+use ryface_core::quality::Limits;
 use ryface_core::session::frame_image;
 use ryface_core::store::{self, Store, TemplateSet};
 use ryface_core::{Engine, Tracker, Verifier, VerifyParams};
@@ -21,7 +22,7 @@ type CachedConfig = (
 );
 
 fn config_stamp(s: &ryface_core::config::Sources) -> Vec<(std::path::PathBuf, Option<SystemTime>)> {
-    let mut files = vec![s.vendor.clone(), s.admin.clone()];
+    let mut files = vec![s.vendor.clone(), s.calibration.clone(), s.admin.clone()];
     if let Ok(rd) = std::fs::read_dir(&s.dropin_dir) {
         let mut d: Vec<_> = rd.flatten().map(|e| e.path()).collect();
         d.sort();
@@ -192,10 +193,107 @@ impl State {
     }
 
     pub fn liveness_thresholds(&self) -> Thresholds {
-        match self.cfg().auth.liveness {
-            ryface_core::config::Liveness::Strict => Thresholds::strict(),
-            ryface_core::config::Liveness::Standard => Thresholds::standard(),
+        let cfg = self.cfg();
+        ryface_core::liveness::effective(
+            &cfg.liveness,
+            cfg.auth.liveness == ryface_core::config::Liveness::Strict,
+        )
+    }
+
+    fn limits(&self) -> Limits {
+        (&self.cfg().quality).into()
+    }
+
+    /// Measures the user's usual distance, focus and light for a few seconds and writes
+    /// quality limits derived from them to `calibration.toml` in the state directory.
+    /// Only the quality gate is calibrated; similarity and liveness thresholds never move
+    /// below their secure defaults.
+    fn calibrate(
+        &self,
+        cam: &mut Camera,
+        engine: &Engine,
+        camera_name: &str,
+        progress: &dyn Fn(&str, u32, u32),
+        total: u32,
+    ) -> Result<Limits, String> {
+        const WANT: usize = 12;
+        let permissive = Limits {
+            min_eye_distance: 0.0,
+            max_eye_distance_ratio: 1.0,
+            min_brightness: 0.0,
+            max_brightness: 255.0,
+            min_sharpness: 0.0,
+            max_yaw: 0.3,
+            max_pitch: 0.5,
+        };
+        let mut tracker = Tracker::new();
+        tracker.limits = permissive;
+        let (mut eye, mut sharp, mut bright) = (Vec::new(), Vec::new(), Vec::new());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        progress(
+            "calibrating: sit as you usually do and look at the camera",
+            0,
+            total,
+        );
+        while eye.len() < WANT {
+            if Instant::now() >= deadline {
+                if eye.len() >= 6 {
+                    break;
+                }
+                return Err(
+                    "calibration: no face seen; sit in front of the camera and try again".into(),
+                );
+            }
+            let frame = match cam.next(Duration::from_secs(1)) {
+                Ok((f, _)) => f,
+                Err(ryface_camera::Error::Timeout(_)) => continue,
+                Err(e) => return Err(e.to_string()),
+            };
+            let o = tracker.observe(engine, &frame, std::iter::empty());
+            if let (Some(q), true) = (o.quality, o.light != ryface_core::session::Light::Unlit) {
+                eye.push(q.eye_distance);
+                sharp.push(q.sharpness);
+                bright.push(q.brightness);
+            }
         }
+        let med = |v: &mut Vec<f32>| {
+            v.sort_by(f32::total_cmp);
+            v[v.len() / 2]
+        };
+        let (e, s, b) = (med(&mut eye), med(&mut sharp), med(&mut bright));
+        let defaults = self.cfg().quality;
+        let q = ryface_core::config::QualityConfig {
+            // Accept a bit farther, blurrier and darker than what was measured.
+            min_eye_distance: (e * 0.65).clamp(12.0, 40.0),
+            min_sharpness: (s * 0.5).clamp(1.0, 12.0),
+            min_brightness: (b * 0.4).clamp(8.0, 40.0),
+            ..defaults
+        };
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let text = format!(
+            "# Written by the ryface enrolment calibration. Values in /etc/ryface win over these.\n\
+             # Re-run with `ryface enroll --calibrate`.\n\n\
+             [quality]\nmin_eye_distance = {:.1}\nmin_sharpness = {:.2}\nmin_brightness = {:.1}\n\n\
+             [calibration]\ncamera = {:?}\ndate = {now}\neye_distance = {e:.1}\nsharpness = {s:.2}\nbrightness = {b:.1}\nsamples = {}\n",
+            q.min_eye_distance,
+            q.min_sharpness,
+            q.min_brightness,
+            camera_name,
+            eye.len()
+        );
+        let path = self.store.root().join("calibration.toml");
+        let tmp = path.with_extension("tmp");
+        std::fs::write(&tmp, text)
+            .and_then(|_| std::fs::rename(&tmp, &path))
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        eprintln!(
+            "calibration: eye {e:.1}px sharpness {s:.2} brightness {b:.1} -> min_eye {:.1} min_sharp {:.2} min_bright {:.1}",
+            q.min_eye_distance, q.min_sharpness, q.min_brightness
+        );
+        Ok((&q).into())
     }
 
     pub fn threshold(&self) -> f32 {
@@ -300,6 +398,7 @@ impl State {
             liveness: self.liveness_thresholds(),
         };
         let mut tracker = Tracker::new();
+        tracker.limits = self.limits();
         let mut v = Verifier::new(params);
         let outcome = loop {
             if v.timed_out() {
@@ -342,6 +441,7 @@ impl State {
         &self,
         uid: u32,
         label: &str,
+        calibrate: bool,
         progress: &dyn Fn(&str, u32, u32),
     ) -> Result<TemplateSet, String> {
         #[derive(Clone, Copy, PartialEq)]
@@ -371,6 +471,18 @@ impl State {
         let camera_name = cam.info.stable_name();
         let mut tracker = Tracker::new();
         tracker.reject_multiple = true;
+        let needs_calibration = calibrate
+            || self
+                .cfg()
+                .calibration
+                .as_ref()
+                .is_none_or(|c| c.camera != camera_name);
+        tracker.limits = if needs_calibration {
+            self.calibrate(&mut cam, &engine, &camera_name, progress, PLAN.len() as u32)?
+        } else {
+            self.limits()
+        };
+        let mut last_face = Instant::now() - Duration::from_secs(1);
         let thresholds = self.liveness_thresholds();
         let deadline = Instant::now() + Duration::from_secs(45);
         let mut embeddings: Vec<Vec<f32>> = Vec::new();
@@ -409,6 +521,12 @@ impl State {
             let o = tracker.observe(&engine, &frame, std::iter::empty());
             if let (Some(l), true) = (o.liveness, o.quality.is_some()) {
                 live.push(l);
+            }
+            // Emitter-off frames often show no face: do not flash "looking for your face".
+            if o.faces > 0 {
+                last_face = Instant::now();
+            } else if last_face.elapsed() < Duration::from_millis(600) {
+                continue;
             }
             let want = PLAN.get(step).copied();
             let instruction = match want {
@@ -556,6 +674,7 @@ impl State {
             liveness: self.liveness_thresholds(),
         };
         let mut tracker = Tracker::new();
+        tracker.limits = self.limits();
         let mut verifier = Verifier::new(params);
         loop {
             if self.preempt.load(Ordering::SeqCst) {

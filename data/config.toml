@@ -20,6 +20,23 @@ lockout_after = 5
 [services]
 # Per PAM service policy: allow | unlock-only | deny. Services not listed: allow.
 
+# Advanced. The face quality gate is calibrated automatically by the first `ryface enroll`
+# (stored in /var/lib/ryface/calibration.toml); values set in /etc/ryface win over it.
+[quality]
+min_eye_distance = 22.0       # pixels between the eyes; smaller = farther from the camera
+max_eye_distance_ratio = 0.45 # too close above this fraction of the image width
+min_brightness = 20.0
+max_brightness = 240.0
+min_sharpness = 3.0           # Laplacian std on the face; IR images are soft
+max_yaw = 0.45
+max_pitch = 0.6
+
+# Advanced. Liveness thresholds may only be raised above these built-in minimums.
+[liveness]
+min_response = 1.12
+min_relief = 1.08
+min_curvature = 0.035
+
 [privacy]
 snapshots_on_failure = false
 keep_enrolment_images = false

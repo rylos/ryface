@@ -49,7 +49,10 @@ fn main() -> ExitCode {
             _ => return usage(),
         }
     }
-    let sources = Sources::default();
+    let sources = Sources {
+        calibration: state_dir.join("calibration.toml"),
+        ..Default::default()
+    };
     let cfg = match Config::load(&sources) {
         Ok(c) => c,
         Err(e) => {
