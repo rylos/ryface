@@ -3,6 +3,7 @@
 pub mod config;
 pub mod devices;
 pub mod manage;
+pub mod pam;
 pub mod preview;
 pub mod test;
 

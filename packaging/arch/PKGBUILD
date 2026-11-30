@@ -1,0 +1,36 @@
+# Maintainer: rylos <rylos78 at gmail dot com>
+pkgname=ryface
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Face authentication for Linux in pure Rust (Windows Hello-style IR login with liveness)'
+arch=(x86_64 aarch64)
+url='https://github.com/rylos/ryface'
+license=('MIT OR Apache-2.0')
+depends=(pam dbus polkit gcc-libs glibc)
+makedepends=(cargo)
+optdepends=('systemd: sandboxed service unit and sysusers/tmpfiles')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+prepare() {
+  cd "$pkgname-$pkgver"
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$pkgname-$pkgver"
+  export CARGO_TARGET_DIR=target
+  cargo build --frozen --release -p ryface -p ryfaced -p pam_ryface
+}
+
+check() {
+  cd "$pkgname-$pkgver"
+  cargo test --frozen --release --workspace
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  cargo xtask install --prefix /usr --destdir "$pkgdir" --no-build --systemd yes --pam-configs no
+  install -Dm644 LICENSE-MIT LICENSE-APACHE -t "$pkgdir/usr/share/licenses/$pkgname/"
+  install -Dm644 models/LICENSE.* models/MODELS.md -t "$pkgdir/usr/share/licenses/$pkgname/models/"
+}

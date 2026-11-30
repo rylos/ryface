@@ -95,6 +95,7 @@ fn run(cli: Cli) -> Result<(), Failure> {
             cmd::preview::run(&out, device.device.as_deref(), render)
         }
         Command::Status => cmd::manage::status(&out),
+        Command::Pam { action } => cmd::pam::run(&out, action),
         Command::List { user } => cmd::manage::list(&out, &user.user),
         Command::Remove { user, id } => cmd::manage::remove(&out, &user.user, Some(&id), true),
         Command::Clear { user } => cmd::manage::remove(&out, &user.user, None, cli.global.yes),
