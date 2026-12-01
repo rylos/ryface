@@ -229,6 +229,20 @@ webcam always fail. A photo must never be enough.
   `ryface enroll --label glasses`. `ryface list` shows them, `ryface remove <id>` deletes
   one, `ryface clear` deletes them all.
 
+### Password managers
+
+Password managers that unlock through polkit open by face once `polkit-1` is enabled.
+[rbw-enhanced](https://github.com/rylos/rbw), a Bitwarden client for the terminal, unlocks
+the vault and opens its TUI this way:
+
+```sh
+sudo ryface pam enable polkit-1
+rbw config set system_auth true   # unlock the vault through polkit
+rbw config set tui_auth true      # also ask for the face to open rbw tui
+```
+
+No polkit sandbox drop-in is needed, unlike with Howdy.
+
 ## Commands
 
 | Command | Purpose |
