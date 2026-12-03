@@ -22,6 +22,8 @@ PrivateNetwork=yes
 RestrictAddressFamilies=AF_UNIX
 DevicePolicy=closed
 DeviceAllow=char-video4linux rw
+# Media controller: raw sensors behind a pipeline (IPU3 CIO2) are set up through /dev/mediaN.
+DeviceAllow=char-media rw
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectKernelLogs=yes
