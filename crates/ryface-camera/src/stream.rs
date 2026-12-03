@@ -116,6 +116,53 @@ impl Stream {
         &self.device
     }
 
+    /// A frame that is already waiting in the driver queue, without blocking; `None` when
+    /// the queue is empty. Corrupt buffers are skipped.
+    pub fn try_frame(&mut self) -> Result<Option<Frame>> {
+        loop {
+            match self.dequeue()? {
+                None => return Ok(None),
+                Some(Ok(f)) => return Ok(Some(f)),
+                Some(Err(_)) => continue,
+            }
+        }
+    }
+
+    /// Dequeues one buffer if one is ready: `None` = queue empty, `Some(Err)` = corrupt.
+    fn dequeue(&mut self) -> Result<Option<std::result::Result<Frame, frame::DecodeError>>> {
+        let mut buf = self.buffer(0);
+        match self.device.ioctl(VIDIOC_DQBUF, &mut buf) {
+            Ok(()) => {}
+            Err(Error::Io { source, .. }) if source.raw_os_error() == Some(libc::EAGAIN) => {
+                return Ok(None);
+            }
+            Err(Error::Io { source, .. }) if source.raw_os_error() == Some(libc::ENODEV) => {
+                return Err(Error::Disconnected(self.device.path().to_path_buf()));
+            }
+            Err(e) => return Err(e),
+        }
+        let decoded = {
+            let m = &self.buffers[buf.index as usize];
+            let (start, used) = if self.device.is_mplane() {
+                let p = &*self.plane;
+                let off = (p.data_offset as usize).min(m.len);
+                (off, (p.bytesused as usize).min(m.len).saturating_sub(off))
+            } else {
+                (0, (buf.bytesused as usize).min(m.len))
+            };
+            // SAFETY: the driver filled `used` bytes of this mapping and handed it to us.
+            let data = unsafe { std::slice::from_raw_parts((m.ptr as *const u8).add(start), used) };
+            let ts = Duration::new(
+                buf.timestamp.tv_sec.max(0) as u64,
+                (buf.timestamp.tv_usec.max(0) as u32) * 1000,
+            );
+            frame::decode(&self.format, data, buf.sequence, ts)
+        };
+        let mut buf = self.buffer(buf.index);
+        self.device.ioctl(VIDIOC_QBUF, &mut buf)?;
+        Ok(Some(decoded))
+    }
+
     /// Waits for the next frame. Corrupt buffers (e.g. a broken MJPEG) are skipped
     /// until the deadline.
     pub fn next_frame(&mut self, timeout: Duration) -> Result<Frame> {
@@ -146,40 +193,9 @@ impl Stream {
             if pfd.revents & (libc::POLLERR | libc::POLLHUP) != 0 {
                 return Err(Error::Disconnected(self.device.path().to_path_buf()));
             }
-            let mut buf = self.buffer(0);
-            match self.device.ioctl(VIDIOC_DQBUF, &mut buf) {
-                Ok(()) => {}
-                Err(Error::Io { source, .. }) if source.raw_os_error() == Some(libc::EAGAIN) => {
-                    continue;
-                }
-                Err(Error::Io { source, .. }) if source.raw_os_error() == Some(libc::ENODEV) => {
-                    return Err(Error::Disconnected(self.device.path().to_path_buf()));
-                }
-                Err(e) => return Err(e),
-            }
-            let decoded = {
-                let m = &self.buffers[buf.index as usize];
-                let (start, used) = if self.device.is_mplane() {
-                    let p = &*self.plane;
-                    let off = (p.data_offset as usize).min(m.len);
-                    (off, (p.bytesused as usize).min(m.len).saturating_sub(off))
-                } else {
-                    (0, (buf.bytesused as usize).min(m.len))
-                };
-                // SAFETY: the driver filled `used` bytes of this mapping and handed it to us.
-                let data =
-                    unsafe { std::slice::from_raw_parts((m.ptr as *const u8).add(start), used) };
-                let ts = Duration::new(
-                    buf.timestamp.tv_sec.max(0) as u64,
-                    (buf.timestamp.tv_usec.max(0) as u32) * 1000,
-                );
-                frame::decode(&self.format, data, buf.sequence, ts)
-            };
-            let mut buf = self.buffer(buf.index);
-            self.device.ioctl(VIDIOC_QBUF, &mut buf)?;
-            match decoded {
-                Ok(f) => return Ok(f),
-                Err(_) => continue,
+            match self.dequeue()? {
+                Some(Ok(f)) => return Ok(f),
+                Some(Err(_)) | None => continue,
             }
         }
     }

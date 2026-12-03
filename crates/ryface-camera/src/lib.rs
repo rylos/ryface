@@ -86,6 +86,8 @@ pub struct Camera {
     stream: Stream,
     lit: LitSelector,
     rotate: u8,
+    /// Second frame of a consecutive pair, handed out by the next call.
+    pending: Option<(Frame, Illumination)>,
 }
 
 impl Camera {
@@ -122,6 +124,7 @@ impl Camera {
             stream,
             lit: LitSelector::new(),
             rotate: opts.rotate,
+            pending: None,
         })
     }
 
@@ -130,9 +133,35 @@ impl Camera {
     }
 
     /// Next frame with its illumination class.
+    ///
+    /// Frames are handed out fresh and in consecutive pairs: when the caller is slower
+    /// than the camera (face detection on a laptop CPU takes longer than a frame), the
+    /// driver queue is drained and the newest frame is returned together with its
+    /// immediate predecessor, older one first. Liveness compares an emitter-lit frame with
+    /// the unlit one next to it, so a caller that only ever saw every other frame would
+    /// never get a pair (or would lock onto the unlit frames).
     pub fn next(&mut self, timeout: Duration) -> Result<(Frame, Illumination)> {
-        let f = self.stream.next_frame(timeout)?.rotated(self.rotate);
-        let ill = self.lit.push(f.mean());
-        Ok((f, ill))
+        if let Some(p) = self.pending.take() {
+            return Ok(p);
+        }
+        let mut newest = self.stream.next_frame(timeout)?;
+        let mut before = None;
+        while let Some(f) = self.stream.try_frame()? {
+            before = Some(std::mem::replace(&mut newest, f));
+        }
+        let newest = newest.rotated(self.rotate);
+        match before.filter(|b| b.sequence.wrapping_add(1) == newest.sequence) {
+            Some(b) => {
+                let b = b.rotated(self.rotate);
+                let ill_b = self.lit.push(b.mean());
+                let ill_n = self.lit.push(newest.mean());
+                self.pending = Some((newest, ill_n));
+                Ok((b, ill_b))
+            }
+            None => {
+                let ill = self.lit.push(newest.mean());
+                Ok((newest, ill))
+            }
+        }
     }
 }
