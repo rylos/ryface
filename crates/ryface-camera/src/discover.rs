@@ -58,7 +58,10 @@ impl CameraInfo {
                 let dist = pixels.abs_diff(640 * 480);
                 let rank = match pf {
                     PixelFormat::Grey => 0,
-                    PixelFormat::Y10 | PixelFormat::Y12 | PixelFormat::Y16 => 1,
+                    PixelFormat::Y10
+                    | PixelFormat::Y12
+                    | PixelFormat::Y16
+                    | PixelFormat::Ipu3Y10 => 1,
                     PixelFormat::Yuyv => 2,
                     PixelFormat::Mjpg => 3,
                 };
@@ -123,7 +126,28 @@ pub fn list() -> Vec<CameraInfo> {
         if !caps.is_video_capture() {
             continue;
         }
-        let formats = dev.formats().unwrap_or_default();
+        let mut formats = dev.formats().unwrap_or_default();
+        let mut card = caps.card;
+        if crate::media::is_pipeline_driver(&caps.driver) {
+            // The capture node offers every packed format; the sensor decides. A greyscale
+            // sensor makes it an IR camera at the sensor's size, anything else (Bayer
+            // colour sensors) is left undecodable.
+            let sensor = crate::media::sensor_for(&path);
+            match sensor.filter(|s| s.is_mono()) {
+                Some(s) => {
+                    formats.retain(|f| f.format == Some(PixelFormat::Ipu3Y10));
+                    for f in &mut formats {
+                        f.sizes = vec![crate::device::SizeInfo {
+                            width: s.width,
+                            height: s.height,
+                            fps: Vec::new(),
+                        }];
+                    }
+                    card = format!("{} ({card})", s.name);
+                }
+                None => formats.retain(|f| f.format != Some(PixelFormat::Ipu3Y10)),
+            }
+        }
         let decodable: Vec<PixelFormat> = formats.iter().filter_map(|f| f.format).collect();
         let kind = if decodable.is_empty() {
             NodeKind::Unsupported
@@ -138,7 +162,7 @@ pub fn list() -> Vec<CameraInfo> {
             by_path: by_path.get(&canon).cloned(),
             virtual_device: caps.driver == "v4l2 loopback"
                 || caps.bus_info.starts_with("platform:v4l2loopback"),
-            card: caps.card,
+            card,
             driver: caps.driver,
             bus_info: caps.bus_info,
             kind,

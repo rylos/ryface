@@ -7,6 +7,7 @@ pub mod discover;
 pub mod emitter;
 pub mod frame;
 pub mod lit;
+pub mod media;
 pub mod stream;
 mod sys;
 
@@ -101,6 +102,14 @@ impl Camera {
             path: info.path.clone(),
             what: "no decodable format".into(),
         })?;
+        if media::is_pipeline_driver(&info.driver) {
+            media::sensor_for(&info.path)
+                .ok_or_else(|| Error::Unsupported {
+                    path: info.path.clone(),
+                    what: "no sensor linked to this capture node".into(),
+                })?
+                .prepare()?;
+        }
         let dev = Device::open(&info.path)?;
         let active = dev.set_format(pf, w, h)?;
         dev.set_fps(opts.fps);

@@ -135,6 +135,34 @@ pub fn decode(
             }
             (luma, None)
         }
+        PixelFormat::Ipu3Y10 => {
+            // 25 pixels of 10 bits in each 32-byte block, little-endian bit order; lines
+            // padded to whole blocks. Mapped to 8 bit with a fixed gain of 4 (the 10-bit
+            // value saturated at 255) instead of dropping two bits: the OV7251 behind its IR
+            // LED uses the bottom of its range (lit frames average ~62/1023, unlit ~17), and
+            // at a quarter of that liveness would measure quantisation noise. The gain is
+            // the same for lit and unlit frames, so their ratio is kept.
+            let stride = if stride == 0 {
+                w.div_ceil(25) * 32
+            } else {
+                stride
+            };
+            if stride < w.div_ceil(25) * 32 || data.len() < stride * h {
+                return Err(short(stride * h));
+            }
+            let mut luma = Vec::with_capacity(w * h);
+            for y in 0..h {
+                let row = &data[y * stride..(y + 1) * stride];
+                for x in 0..w {
+                    let block = &row[(x / 25) * 32..(x / 25) * 32 + 32];
+                    let bit = (x % 25) * 10;
+                    let pair = u16::from_le_bytes([block[bit / 8], block[bit / 8 + 1]]);
+                    let v = (pair >> (bit % 8)) & 0x3ff;
+                    luma.push(v.min(255) as u8);
+                }
+            }
+            (luma, None)
+        }
         PixelFormat::Yuyv => {
             let stride = if stride == 0 { w * 2 } else { stride };
             if data.len() < stride * (h - 1) + w * 2 {
@@ -227,6 +255,47 @@ mod tests {
         let data = [0xff, 0x03, 0x00, 0x02]; // 1023, 512
         let f = decode(&fmt(PixelFormat::Y10, 2, 1, 4), &data, 0, Duration::ZERO).expect("decode");
         assert_eq!(f.luma, vec![255, 128]);
+    }
+
+    /// Packs 10-bit values the way the IPU3 CIO2 does (for the decoder test).
+    fn ipu3_pack(rows: &[Vec<u16>]) -> (Vec<u8>, u32) {
+        let w = rows[0].len();
+        let stride = w.div_ceil(25) * 32;
+        let mut out = vec![0u8; stride * rows.len()];
+        for (y, row) in rows.iter().enumerate() {
+            for (x, &v) in row.iter().enumerate() {
+                let base = y * stride + (x / 25) * 32;
+                let bit = (x % 25) * 10;
+                let cur = u32::from(out[base + bit / 8])
+                    | u32::from(out[base + bit / 8 + 1]) << 8
+                    | u32::from(v) << (bit % 8);
+                out[base + bit / 8] = cur as u8;
+                out[base + bit / 8 + 1] = (cur >> 8) as u8;
+            }
+        }
+        (out, stride as u32)
+    }
+
+    #[test]
+    fn ipu3_y10_unpacks_across_blocks() {
+        // 30 pixels: crosses into the second block; values exercise all ten bits.
+        let row0: Vec<u16> = (0..30).map(|i| (i * 37 % 1024) as u16).collect();
+        let row1: Vec<u16> = (0..30).map(|i| 1023 - (i * 53 % 1024) as u16).collect();
+        let (data, stride) = ipu3_pack(&[row0.clone(), row1.clone()]);
+        assert_eq!(stride, 64);
+        let f = decode(
+            &fmt(PixelFormat::Ipu3Y10, 30, 2, stride),
+            &data,
+            0,
+            Duration::ZERO,
+        )
+        .expect("decode");
+        let want: Vec<u8> = row0
+            .iter()
+            .chain(&row1)
+            .map(|&v| v.min(255) as u8)
+            .collect();
+        assert_eq!(f.luma, want);
     }
 
     #[test]

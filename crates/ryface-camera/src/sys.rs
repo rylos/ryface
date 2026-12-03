@@ -39,10 +39,12 @@ const fn iowr<T>(ty: u8, nr: u8) -> u64 {
 // ---- constants ----
 
 pub const V4L2_CAP_VIDEO_CAPTURE: u32 = 0x0000_0001;
+pub const V4L2_CAP_VIDEO_CAPTURE_MPLANE: u32 = 0x0000_1000;
 pub const V4L2_CAP_STREAMING: u32 = 0x0400_0000;
 pub const V4L2_CAP_DEVICE_CAPS: u32 = 0x8000_0000;
 
 pub const V4L2_BUF_TYPE_VIDEO_CAPTURE: u32 = 1;
+pub const V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE: u32 = 9;
 pub const V4L2_MEMORY_MMAP: u32 = 1;
 pub const V4L2_FIELD_ANY: u32 = 0;
 pub const V4L2_FIELD_NONE: u32 = 1;
@@ -62,6 +64,8 @@ pub const PIX_Y12: u32 = fourcc(b'Y', b'1', b'2', b' ');
 pub const PIX_Y16: u32 = fourcc(b'Y', b'1', b'6', b' ');
 pub const PIX_YUYV: u32 = fourcc(b'Y', b'U', b'Y', b'V');
 pub const PIX_MJPG: u32 = fourcc(b'M', b'J', b'P', b'G');
+/// 10-bit greyscale packed by the Intel IPU3 CIO2 (25 pixels in 32 bytes).
+pub const PIX_IPU3_Y10: u32 = fourcc(b'i', b'p', b'3', b'y');
 
 // uvcvideo extension unit queries
 pub const UVC_SET_CUR: u8 = 0x01;
@@ -140,11 +144,38 @@ pub struct v4l2_pix_format {
     pub xfer_func: u32,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct v4l2_plane_pix_format {
+    pub sizeimage: u32,
+    pub bytesperline: u32,
+    pub reserved: [u16; 6],
+}
+
+/// Packed in the kernel header; the layout has no padding, so `repr(C)` matches.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct v4l2_pix_format_mplane {
+    pub width: u32,
+    pub height: u32,
+    pub pixelformat: u32,
+    pub field: u32,
+    pub colorspace: u32,
+    pub plane_fmt: [v4l2_plane_pix_format; 8],
+    pub num_planes: u8,
+    pub flags: u8,
+    pub ycbcr_enc: u8,
+    pub quantization: u8,
+    pub xfer_func: u8,
+    pub reserved: [u8; 7],
+}
+
 /// `fmt` is a 200-byte union aligned like a pointer (it contains `v4l2_window`).
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub union v4l2_format_union {
     pub pix: v4l2_pix_format,
+    pub pix_mp: v4l2_pix_format_mplane,
     pub raw_data: [u8; 200],
     _align: [usize; 25],
 }
@@ -208,6 +239,24 @@ pub struct v4l2_buffer {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+pub union v4l2_plane_m {
+    pub mem_offset: u32,
+    pub userptr: libc::c_ulong,
+    pub fd: i32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct v4l2_plane {
+    pub bytesused: u32,
+    pub length: u32,
+    pub m: v4l2_plane_m,
+    pub data_offset: u32,
+    pub reserved: [u32; 11],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
 pub struct v4l2_fract {
     pub numerator: u32,
     pub denominator: u32,
@@ -266,6 +315,87 @@ pub const VIDIOC_ENUM_FRAMESIZES: u64 = iowr::<v4l2_frmsizeenum>(b'V', 74);
 pub const VIDIOC_ENUM_FRAMEINTERVALS: u64 = iowr::<v4l2_frmivalenum>(b'V', 75);
 pub const UVCIOC_CTRL_QUERY: u64 = iowr::<uvc_xu_control_query>(b'u', 0x21);
 
+// ---- media controller (include/uapi/linux/media.h) and subdevs (v4l2-subdev.h) ----
+
+pub const MEDIA_ENT_ID_FLAG_NEXT: u32 = 1 << 31;
+pub const MEDIA_LNK_FL_ENABLED: u32 = 1 << 0;
+pub const MEDIA_LNK_FL_IMMUTABLE: u32 = 1 << 1;
+pub const V4L2_SUBDEV_FORMAT_ACTIVE: u32 = 1;
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct media_entity_desc {
+    pub id: u32,
+    pub name: [u8; 32],
+    pub type_: u32,
+    pub revision: u32,
+    pub flags: u32,
+    pub group_id: u32,
+    pub pads: u16,
+    pub links: u16,
+    pub reserved: [u32; 4],
+    /// Union; for device nodes the first two words are major and minor.
+    pub dev: [u32; 46],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct media_pad_desc {
+    pub entity: u32,
+    pub index: u16,
+    pub flags: u32,
+    pub reserved: [u32; 2],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct media_link_desc {
+    pub source: media_pad_desc,
+    pub sink: media_pad_desc,
+    pub flags: u32,
+    pub reserved: [u32; 2],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct media_links_enum {
+    pub entity: u32,
+    pub pads: *mut media_pad_desc,
+    pub links: *mut media_link_desc,
+    pub reserved: [u32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct v4l2_mbus_framefmt {
+    pub width: u32,
+    pub height: u32,
+    pub code: u32,
+    pub field: u32,
+    pub colorspace: u32,
+    pub ycbcr_enc: u16,
+    pub quantization: u16,
+    pub xfer_func: u16,
+    pub flags: u16,
+    pub reserved: [u16; 10],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct v4l2_subdev_format {
+    pub which: u32,
+    pub pad: u32,
+    pub format: v4l2_mbus_framefmt,
+    pub stream: u32,
+    pub reserved: [u32; 7],
+}
+
+pub const MEDIA_IOC_ENUM_ENTITIES: u64 = iowr::<media_entity_desc>(b'|', 0x01);
+pub const MEDIA_IOC_ENUM_LINKS: u64 = iowr::<media_links_enum>(b'|', 0x02);
+pub const MEDIA_IOC_SETUP_LINK: u64 = iowr::<media_link_desc>(b'|', 0x03);
+pub const VIDIOC_SUBDEV_G_FMT: u64 = iowr::<v4l2_subdev_format>(b'V', 4);
+pub const VIDIOC_SUBDEV_S_FMT: u64 = iowr::<v4l2_subdev_format>(b'V', 5);
+
 // ---- layout checks against the kernel ABI (64-bit) ----
 
 #[cfg(target_pointer_width = "64")]
@@ -279,6 +409,18 @@ const _: () = {
     assert!(size_of::<v4l2_buffer>() == 88);
     assert!(size_of::<v4l2_streamparm>() == 204);
     assert!(size_of::<uvc_xu_control_query>() == 16);
+    assert!(size_of::<v4l2_plane_pix_format>() == 20);
+    assert!(size_of::<v4l2_pix_format_mplane>() == 192);
+    assert!(size_of::<v4l2_plane>() == 64);
+    assert!(size_of::<media_entity_desc>() == 256);
+    assert!(size_of::<media_pad_desc>() == 20);
+    assert!(size_of::<media_link_desc>() == 52);
+    assert!(size_of::<media_links_enum>() == 40);
+    assert!(size_of::<v4l2_mbus_framefmt>() == 48);
+    assert!(size_of::<v4l2_subdev_format>() == 88);
+    assert!(MEDIA_IOC_ENUM_ENTITIES == 0xc100_7c01);
+    assert!(MEDIA_IOC_SETUP_LINK == 0xc034_7c03);
+    assert!(VIDIOC_SUBDEV_S_FMT == 0xc058_5605);
     // Known values from the kernel headers.
     assert!(VIDIOC_QUERYCAP == 0x8068_5600);
     assert!(VIDIOC_S_FMT == 0xc0d0_5605);

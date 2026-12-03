@@ -16,6 +16,8 @@ pub struct Stream {
     device: Device,
     format: ActiveFormat,
     buffers: Vec<Mapping>,
+    /// Plane descriptor the driver fills on multi-planar nodes (one plane).
+    plane: Box<v4l2_plane>,
 }
 
 impl std::fmt::Debug for Stream {
@@ -38,7 +40,7 @@ impl Stream {
     pub fn start(device: Device, format: ActiveFormat) -> Result<Self> {
         let mut req: v4l2_requestbuffers = zeroed();
         req.count = BUFFER_COUNT;
-        req.type_ = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+        req.type_ = device.buf_type();
         req.memory = V4L2_MEMORY_MMAP;
         device.ioctl(VIDIOC_REQBUFS, &mut req)?;
         if req.count == 0 {
@@ -51,19 +53,27 @@ impl Stream {
             device,
             format,
             buffers: Vec::new(),
+            plane: Box::new(zeroed()),
         };
         for index in 0..req.count {
             let mut buf = stream.buffer(index);
             stream.device.ioctl(VIDIOC_QUERYBUF, &mut buf)?;
+            let (len, offset) = if stream.device.is_mplane() {
+                // SAFETY: QUERYBUF filled the plane descriptor `buf` points to.
+                (stream.plane.length, unsafe { stream.plane.m.mem_offset })
+            } else {
+                // SAFETY: single-planar buffers report their offset in `m.offset`.
+                (buf.length, unsafe { buf.m.offset })
+            };
             // SAFETY: mapping a driver buffer at the offset it reported.
             let ptr = unsafe {
                 libc::mmap(
                     std::ptr::null_mut(),
-                    buf.length as usize,
+                    len as usize,
                     libc::PROT_READ | libc::PROT_WRITE,
                     libc::MAP_SHARED,
                     stream.device.fd(),
-                    buf.m.offset as libc::off_t,
+                    offset as libc::off_t,
                 )
             };
             if ptr == libc::MAP_FAILED {
@@ -74,20 +84,27 @@ impl Stream {
             }
             stream.buffers.push(Mapping {
                 ptr,
-                len: buf.length as usize,
+                len: len as usize,
             });
             stream.device.ioctl(VIDIOC_QBUF, &mut buf)?;
         }
-        let mut ty: libc::c_int = V4L2_BUF_TYPE_VIDEO_CAPTURE as libc::c_int;
+        let mut ty: libc::c_int = stream.device.buf_type() as libc::c_int;
         stream.device.ioctl(VIDIOC_STREAMON, &mut ty)?;
         Ok(stream)
     }
 
-    fn buffer(&self, index: u32) -> v4l2_buffer {
+    /// A buffer descriptor; on multi-planar nodes it points at `self.plane`, which the
+    /// driver fills during the ioctl.
+    fn buffer(&mut self, index: u32) -> v4l2_buffer {
         let mut b: v4l2_buffer = zeroed();
         b.index = index;
-        b.type_ = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+        b.type_ = self.device.buf_type();
         b.memory = V4L2_MEMORY_MMAP;
+        if self.device.is_mplane() {
+            *self.plane = zeroed();
+            b.m.planes = (&mut *self.plane as *mut v4l2_plane).cast();
+            b.length = 1;
+        }
         b
     }
 
@@ -142,15 +159,23 @@ impl Stream {
             }
             let decoded = {
                 let m = &self.buffers[buf.index as usize];
-                let used = (buf.bytesused as usize).min(m.len);
+                let (start, used) = if self.device.is_mplane() {
+                    let p = &*self.plane;
+                    let off = (p.data_offset as usize).min(m.len);
+                    (off, (p.bytesused as usize).min(m.len).saturating_sub(off))
+                } else {
+                    (0, (buf.bytesused as usize).min(m.len))
+                };
                 // SAFETY: the driver filled `used` bytes of this mapping and handed it to us.
-                let data = unsafe { std::slice::from_raw_parts(m.ptr as *const u8, used) };
+                let data =
+                    unsafe { std::slice::from_raw_parts((m.ptr as *const u8).add(start), used) };
                 let ts = Duration::new(
                     buf.timestamp.tv_sec.max(0) as u64,
                     (buf.timestamp.tv_usec.max(0) as u32) * 1000,
                 );
                 frame::decode(&self.format, data, buf.sequence, ts)
             };
+            let mut buf = self.buffer(buf.index);
             self.device.ioctl(VIDIOC_QBUF, &mut buf)?;
             match decoded {
                 Ok(f) => return Ok(f),
@@ -162,7 +187,7 @@ impl Stream {
 
 impl Drop for Stream {
     fn drop(&mut self) {
-        let mut ty: libc::c_int = V4L2_BUF_TYPE_VIDEO_CAPTURE as libc::c_int;
+        let mut ty: libc::c_int = self.device.buf_type() as libc::c_int;
         let _ = self.device.ioctl(VIDIOC_STREAMOFF, &mut ty);
         for m in &self.buffers {
             // SAFETY: unmapping what we mapped.
@@ -171,7 +196,7 @@ impl Drop for Stream {
             }
         }
         let mut req: v4l2_requestbuffers = zeroed();
-        req.type_ = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+        req.type_ = self.device.buf_type();
         req.memory = V4L2_MEMORY_MMAP;
         let _ = self.device.ioctl(VIDIOC_REQBUFS, &mut req);
     }

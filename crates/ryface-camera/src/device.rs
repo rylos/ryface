@@ -19,7 +19,14 @@ pub struct Capabilities {
 impl Capabilities {
     /// True if this node can stream video frames (not a metadata node).
     pub fn is_video_capture(&self) -> bool {
-        self.device_caps & V4L2_CAP_VIDEO_CAPTURE != 0 && self.device_caps & V4L2_CAP_STREAMING != 0
+        self.device_caps & (V4L2_CAP_VIDEO_CAPTURE | V4L2_CAP_VIDEO_CAPTURE_MPLANE) != 0
+            && self.device_caps & V4L2_CAP_STREAMING != 0
+    }
+
+    /// Multi-planar only (IPU3 CIO2 and other SoC capture engines).
+    pub fn is_mplane(&self) -> bool {
+        self.device_caps & V4L2_CAP_VIDEO_CAPTURE == 0
+            && self.device_caps & V4L2_CAP_VIDEO_CAPTURE_MPLANE != 0
     }
 }
 
@@ -39,6 +46,10 @@ pub enum PixelFormat {
     Yuyv,
     /// Motion JPEG.
     Mjpg,
+    /// 10-bit greyscale packed by the Intel IPU3 CIO2, 25 pixels in 32 bytes (Surface
+    /// OV7251 IR camera).
+    #[serde(rename = "ip3y")]
+    Ipu3Y10,
 }
 
 impl PixelFormat {
@@ -50,6 +61,7 @@ impl PixelFormat {
             PIX_Y16 => Self::Y16,
             PIX_YUYV => Self::Yuyv,
             PIX_MJPG => Self::Mjpg,
+            PIX_IPU3_Y10 => Self::Ipu3Y10,
             _ => return None,
         })
     }
@@ -62,12 +74,16 @@ impl PixelFormat {
             Self::Y16 => PIX_Y16,
             Self::Yuyv => PIX_YUYV,
             Self::Mjpg => PIX_MJPG,
+            Self::Ipu3Y10 => PIX_IPU3_Y10,
         }
     }
 
     /// Greyscale formats are what IR nodes deliver.
     pub fn is_mono(self) -> bool {
-        matches!(self, Self::Grey | Self::Y10 | Self::Y12 | Self::Y16)
+        matches!(
+            self,
+            Self::Grey | Self::Y10 | Self::Y12 | Self::Y16 | Self::Ipu3Y10
+        )
     }
 }
 
@@ -105,6 +121,9 @@ pub struct ActiveFormat {
 pub struct Device {
     file: File,
     path: PathBuf,
+    /// `V4L2_BUF_TYPE_VIDEO_CAPTURE`, or `..._MPLANE` for multi-planar-only nodes (one
+    /// plane is used: the greyscale formats ryface decodes are single-plane).
+    buf_type: u32,
 }
 
 impl Device {
@@ -117,7 +136,23 @@ impl Device {
             .custom_flags(libc::O_NONBLOCK | libc::O_CLOEXEC)
             .open(&path)
             .map_err(|e| Error::io(&path, e))?;
-        Ok(Self { file, path })
+        let mut dev = Self {
+            file,
+            path,
+            buf_type: V4L2_BUF_TYPE_VIDEO_CAPTURE,
+        };
+        if dev.capabilities().is_ok_and(|c| c.is_mplane()) {
+            dev.buf_type = V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE;
+        }
+        Ok(dev)
+    }
+
+    pub(crate) fn buf_type(&self) -> u32 {
+        self.buf_type
+    }
+
+    pub(crate) fn is_mplane(&self) -> bool {
+        self.buf_type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE
     }
 
     pub fn path(&self) -> &Path {
@@ -154,7 +189,7 @@ impl Device {
         for index in 0.. {
             let mut d: v4l2_fmtdesc = zeroed();
             d.index = index;
-            d.type_ = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+            d.type_ = self.buf_type;
             if self.ioctl(VIDIOC_ENUM_FMT, &mut d).is_err() {
                 break;
             }
@@ -217,17 +252,41 @@ impl Device {
     /// Requests a format; the driver may adjust size, the result says what was set.
     pub fn set_format(&self, format: PixelFormat, width: u32, height: u32) -> Result<ActiveFormat> {
         let mut f: v4l2_format = zeroed();
-        f.type_ = V4L2_BUF_TYPE_VIDEO_CAPTURE;
-        f.fmt.pix = v4l2_pix_format {
-            width,
-            height,
-            pixelformat: format.fourcc(),
-            field: V4L2_FIELD_ANY,
-            ..zeroed()
-        };
+        f.type_ = self.buf_type;
+        if self.is_mplane() {
+            f.fmt.pix_mp = v4l2_pix_format_mplane {
+                width,
+                height,
+                pixelformat: format.fourcc(),
+                field: V4L2_FIELD_ANY,
+                num_planes: 1,
+                ..zeroed()
+            };
+        } else {
+            f.fmt.pix = v4l2_pix_format {
+                width,
+                height,
+                pixelformat: format.fourcc(),
+                field: V4L2_FIELD_ANY,
+                ..zeroed()
+            };
+        }
         self.ioctl(VIDIOC_S_FMT, &mut f)?;
-        // SAFETY: the driver filled `pix` for a VIDEO_CAPTURE buffer type.
-        let pix = unsafe { f.fmt.pix };
+        let pix = if self.is_mplane() {
+            // SAFETY: the driver filled `pix_mp` for a VIDEO_CAPTURE_MPLANE buffer type.
+            let mp = unsafe { f.fmt.pix_mp };
+            v4l2_pix_format {
+                width: mp.width,
+                height: mp.height,
+                pixelformat: mp.pixelformat,
+                bytesperline: mp.plane_fmt[0].bytesperline,
+                sizeimage: mp.plane_fmt[0].sizeimage,
+                ..zeroed()
+            }
+        } else {
+            // SAFETY: the driver filled `pix` for a VIDEO_CAPTURE buffer type.
+            unsafe { f.fmt.pix }
+        };
         let got = PixelFormat::from_fourcc(pix.pixelformat).ok_or_else(|| Error::Unsupported {
             path: self.path.clone(),
             what: format!("driver switched to format {}", fourcc_str(pix.pixelformat)),
@@ -244,7 +303,7 @@ impl Device {
     /// Requests a frame rate; best effort, returns the rate the driver chose.
     pub fn set_fps(&self, fps: u32) -> Option<f32> {
         let mut p: v4l2_streamparm = zeroed();
-        p.type_ = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+        p.type_ = self.buf_type;
         p.parm.capture = v4l2_captureparm {
             timeperframe: v4l2_fract {
                 numerator: 1,
