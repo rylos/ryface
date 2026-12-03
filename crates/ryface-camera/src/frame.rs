@@ -137,11 +137,10 @@ pub fn decode(
         }
         PixelFormat::Ipu3Y10 => {
             // 25 pixels of 10 bits in each 32-byte block, little-endian bit order; lines
-            // padded to whole blocks. Mapped to 8 bit with a fixed gain of 4 (the 10-bit
-            // value saturated at 255) instead of dropping two bits: the OV7251 behind its IR
-            // LED uses the bottom of its range (lit frames average ~62/1023, unlit ~17), and
-            // at a quarter of that liveness would measure quantisation noise. The gain is
-            // the same for lit and unlit frames, so their ratio is kept.
+            // padded to whole blocks. Scaled to 8 bit like the other 10-bit formats (>> 2):
+            // a face at 30-50 cm under the Surface's IR LED reads 325-772 of 1023 (median
+            // 528), so any digital gain would saturate it; the room alone looks dark
+            // (lit ~62, unlit ~17 = the sensor's black level) but that is not what matters.
             let stride = if stride == 0 {
                 w.div_ceil(25) * 32
             } else {
@@ -158,7 +157,7 @@ pub fn decode(
                     let bit = (x % 25) * 10;
                     let pair = u16::from_le_bytes([block[bit / 8], block[bit / 8 + 1]]);
                     let v = (pair >> (bit % 8)) & 0x3ff;
-                    luma.push(v.min(255) as u8);
+                    luma.push((v >> 2) as u8);
                 }
             }
             (luma, None)
@@ -290,11 +289,7 @@ mod tests {
             Duration::ZERO,
         )
         .expect("decode");
-        let want: Vec<u8> = row0
-            .iter()
-            .chain(&row1)
-            .map(|&v| v.min(255) as u8)
-            .collect();
+        let want: Vec<u8> = row0.iter().chain(&row1).map(|&v| (v >> 2) as u8).collect();
         assert_eq!(f.luma, want);
     }
 
