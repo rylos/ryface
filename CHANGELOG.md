@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.8.4 — 2026-12-03
+
+- Camera: native support for IPU3 CIO2 IR sensors (Surface Pro 5/6, OV7251). ryface sets up
+  the media-controller link and receiver format itself, so no `media-ctl` script or
+  v4l2loopback bridge is needed. Multi-planar capture and the `ip3y` packed 10-bit format
+  are supported; on these pipelines the RGB Bayer sensors are never picked by `auto`.
+- Camera: frames are read freshest-first, in consecutive pairs. On slow CPUs the daemon
+  used to read every other frame, so IR liveness never received an emitter-on/off pair.
+- systemd: `ryfaced.service` may open `/dev/media*` (`DeviceAllow=char-media rw`).
+
 ## 0.8.3 — 2026-11-30
 
 - `ryface enroll` draws a schematic face that turns toward the pose asked for (with an
