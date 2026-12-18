@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- When the IR emitter does not light the face (lit and unlit frames look the same),
+  `ryface enroll` says so and points to `camera.emitter_controls`, instead of the generic
+  liveness message; `ryface test` shows the same hint next to the IR response.
+- README: "IR emitter does not light up" section. The default config no longer lists
+  `uvc-xu` as a value of `camera.emitter` (only `auto` and `none` are accepted).
+
 ## 0.8.4 — 2026-12-03
 
 - Camera: native support for IPU3 CIO2 IR sensors (Surface Pro 5/6, OV7251). ryface sets up

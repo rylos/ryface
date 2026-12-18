@@ -212,6 +212,25 @@ sudo ryface config set camera.device by-path:pci-0000:02:00.0-usb-0:13.2:1.2-vid
 Use a `by-path:` name when two identical cameras share the same serial number. `by-id:`
 names and `/dev/videoN` paths work too.
 
+### IR emitter does not light up
+
+Many Windows Hello cameras turn their IR emitter on only after a vendor command (a UVC
+extension-unit control). Check with a phone camera while `ryface test` runs: phones see
+IR, so the LEDs next to the lens should flash. If they stay dark, `ryface test` shows an
+**IR response** near 1.0 and enrolment stops with "the IR emitter does not light the face".
+ryface sends the command itself each time it opens the camera, once you put it in
+`/etc/ryface/config.toml`:
+
+```toml
+[camera]
+emitter_controls = [ { unit = 14, selector = 6, control = [1, 3, 3, 0, 0, 0, 0, 0, 0] } ]
+```
+
+The values depend on the camera. They are the same `unit`, `selector` and `control` that
+[linux-enable-ir-emitter](https://github.com/EmixamPP/linux-enable-ir-emitter) finds, and
+`linux-enable-ir-emitter --grey-devices` lists the controls a camera offers with their
+valid ranges. `camera.emitter = "none"` disables sending them.
+
 ### No IR camera
 
 Without an IR camera ryface does not unlock anything: `ryface status` and `ryface doctor`

@@ -284,11 +284,18 @@ fn panel(
             let (x, m) = (l[k].as_f64().unwrap_or(0.0), t[tk].as_f64().unwrap_or(0.0));
             format!("{label} {}{x:.3}{N}", if x >= m { G } else { R })
         };
+        let dark =
+            l["response"].as_f64().unwrap_or(0.0) < t["min_response"].as_f64().unwrap_or(0.0);
         v.push(format!(
-            " liveness   {}   {}   {}",
+            " liveness   {}   {}   {}{}",
             item("response", "min_response", "IR response"),
             item("relief", "min_relief", "relief"),
-            item("curvature", "min_curvature", "curvature")
+            item("curvature", "min_curvature", "curvature"),
+            if dark {
+                format!("   {Y}IR emitter not lighting the face? see camera.emitter_controls{N}")
+            } else {
+                String::new()
+            }
         ));
     }
     let hint = obs["reject"]

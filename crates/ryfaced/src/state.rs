@@ -501,12 +501,19 @@ impl State {
             }
             if Instant::now() >= deadline {
                 let why = match ryface_core::liveness::judge(&live, &thresholds) {
-                    Some(v) if !v.live => {
-                        "the face did not pass the liveness check (photos and screens cannot be enrolled)"
-                    }
-                    _ => "no usable face before the timeout",
+                    // Lit and unlit frames look the same on the face: no IR light reaches it.
+                    Some(v) if v.response < thresholds.min_response => format!(
+                        "the IR emitter does not light the face (IR response {:.2}, needs {:.2}): \
+                         the camera probably needs an emitter command, see \"IR emitter does not \
+                         light up\" in the README (camera.emitter_controls)",
+                        v.response, thresholds.min_response
+                    ),
+                    Some(v) if !v.live => "the face did not pass the liveness check \
+                         (photos and screens cannot be enrolled)"
+                        .into(),
+                    _ => "no usable face before the timeout".into(),
                 };
-                return Err(why.into());
+                return Err(why);
             }
             // Skip a side pose that is not reached in time.
             if step >= 2 && step < PLAN.len() && step_started.elapsed() >= SIDE_TIMEOUT {
