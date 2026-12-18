@@ -5,6 +5,9 @@
 - When the IR emitter does not light the face (lit and unlit frames look the same),
   `ryface enroll` says so and points to `camera.emitter_controls`, instead of the generic
   liveness message; `ryface test` shows the same hint next to the IR response.
+- Logins on such a camera end with reason `no_emitter_alternation` instead of
+  `liveness_failed`. Consecutive frames are compared even when the camera does not
+  alternate, so a dark emitter still produced liveness samples (IR response ~1).
 - README: "IR emitter does not light up" section. The default config no longer lists
   `uvc-xu` as a value of `camera.emitter` (only `auto` and `none` are accepted).
 

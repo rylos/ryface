@@ -271,12 +271,22 @@ impl Verifier {
                 Some(v) if v.live => return Some(self.outcome(Decision::Match, "match")),
                 // Matched face but flat or non-emitting surface after extra samples.
                 Some(v) if v.samples >= self.params.liveness.min_samples + 2 => {
-                    return Some(self.outcome(Decision::Spoof, "liveness_failed"));
+                    return Some(self.outcome(Decision::Spoof, self.liveness_reason()));
                 }
                 _ => {}
             }
         }
         None
+    }
+
+    /// Why liveness failed. Consecutive frames are compared whether or not the camera
+    /// alternates, so a camera whose emitter never lights still yields samples, with an IR
+    /// response near 1: that is reported as `no_emitter_alternation`, like no samples at all.
+    fn liveness_reason(&self) -> &'static str {
+        match liveness::judge(&self.live_samples, &self.params.liveness) {
+            Some(v) if v.response >= self.params.liveness.min_response => "liveness_failed",
+            _ => "no_emitter_alternation",
+        }
     }
 
     pub fn timed_out(&self) -> bool {
@@ -287,11 +297,7 @@ impl Verifier {
     pub fn finish(&self) -> Outcome {
         use ryface_proto::Decision;
         if self.matched >= self.params.frames_required {
-            let reason = if self.live_samples.is_empty() {
-                "no_emitter_alternation"
-            } else {
-                "liveness_failed"
-            };
+            let reason = self.liveness_reason();
             return self.outcome(Decision::Spoof, reason);
         }
         let reason = if self.best.is_some() {
@@ -373,6 +379,26 @@ mod tests {
             out.expect("decided").decision,
             ryface_proto::Decision::Spoof
         );
+    }
+
+    #[test]
+    fn dark_emitter_is_reported_as_such() {
+        // Steady camera, emitter never lit: lit and unlit frames look the same.
+        let dark = Sample {
+            response: 1.02,
+            relief: 1.0,
+            curvature: 0.05,
+        };
+        let decide = |s: Sample| {
+            let mut v = Verifier::new(params());
+            (0..8)
+                .find_map(|_| v.push(&obs(Some(0.9), Some(s))))
+                .expect("decided")
+        };
+        let out = decide(dark);
+        assert_eq!(out.decision, ryface_proto::Decision::Spoof);
+        assert_eq!(out.reason, "no_emitter_alternation");
+        assert_eq!(decide(FLAT).reason, "liveness_failed");
     }
 
     #[test]
