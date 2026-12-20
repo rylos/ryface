@@ -55,6 +55,7 @@ pub fn open_options(
         selector,
         allow_rgb: cfg.camera.fallback_rgb || device.is_some(),
         emitter,
+        known_emitter: cfg.camera.emitter != "none",
         rotate: (cfg.camera.rotate / 90) as u8,
         fps: 30,
     })

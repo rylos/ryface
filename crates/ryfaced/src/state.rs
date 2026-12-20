@@ -187,6 +187,7 @@ impl State {
             selector: c.device.parse()?,
             allow_rgb: c.fallback_rgb,
             emitter,
+            known_emitter: c.emitter != "none",
             rotate: (c.rotate / 90) as u8,
             fps: 30,
         })

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Built-in IR emitter command for cameras confirmed by users, sent when the
+  configuration gives none (`camera.emitter = "none"` turns it off). First entry: the
+  Microdia `0c45:6a15` of the Dell Precision 5570 (#1). `ryface doctor` shows which
+  emitter command is in use.
 - When the IR emitter does not light the face (lit and unlit frames look the same),
   `ryface enroll` says so and points to `camera.emitter_controls`, instead of the generic
   liveness message; `ryface test` shows the same hint next to the IR response.

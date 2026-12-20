@@ -29,12 +29,52 @@ fn check(id: &'static str, level: Level, message: impl Into<String>) -> Check {
     }
 }
 
+/// Which command, if any, turns the IR emitter on.
+fn emitter_check(c: &ryface_core::config::CameraConfig, path: &std::path::Path) -> Check {
+    if c.emitter == "none" {
+        return check(
+            "emitter",
+            Level::Ok,
+            "no emitter command (camera.emitter = none)",
+        );
+    }
+    if !c.emitter_controls.is_empty() {
+        return check(
+            "emitter",
+            Level::Ok,
+            format!(
+                "{} emitter control(s) from the configuration",
+                c.emitter_controls.len()
+            ),
+        );
+    }
+    match ryface_camera::emitter::known_for(path) {
+        Some((_, source)) => check(
+            "emitter",
+            Level::Ok,
+            format!("built-in emitter command: {source}"),
+        ),
+        None => check(
+            "emitter",
+            Level::Ok,
+            "no emitter command needed if the IR LEDs flash during `ryface test`; \
+             otherwise see camera.emitter_controls",
+        ),
+    }
+}
+
 pub fn checks() -> Vec<Check> {
     let mut v = Vec::new();
-    match super::load_config() {
-        Ok(_) => v.push(check("config", Level::Ok, "configuration valid")),
-        Err(f) => v.push(check("config", Level::Error, f.message)),
-    }
+    let cfg = match super::load_config() {
+        Ok(c) => {
+            v.push(check("config", Level::Ok, "configuration valid"));
+            Some(c)
+        }
+        Err(f) => {
+            v.push(check("config", Level::Error, f.message));
+            None
+        }
+    };
     let module = [
         "/usr/lib/security",
         "/usr/lib64/security",
@@ -73,11 +113,11 @@ pub fn checks() -> Vec<Check> {
                     "no usable camera (an IR camera is required; see `ryface devices`)",
                 ));
             } else if cam["kind"] == "ir" {
-                v.push(check(
-                    "camera",
-                    Level::Ok,
-                    format!("IR camera {}", cam["path"].as_str().unwrap_or("?")),
-                ));
+                let path = cam["path"].as_str().unwrap_or("?");
+                v.push(check("camera", Level::Ok, format!("IR camera {path}")));
+                if let Some(c) = &cfg {
+                    v.push(emitter_check(&c.camera, std::path::Path::new(path)));
+                }
             } else {
                 v.push(check(
                     "camera",

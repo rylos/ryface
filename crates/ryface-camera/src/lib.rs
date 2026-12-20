@@ -62,6 +62,9 @@ pub struct OpenOptions {
     pub selector: Selector,
     pub allow_rgb: bool,
     pub emitter: Vec<XuControl>,
+    /// When `emitter` is empty, send the built-in controls of a known camera
+    /// ([`emitter::known_for`]). False for `camera.emitter = "none"`.
+    pub known_emitter: bool,
     /// Quarter turns clockwise applied to every frame.
     pub rotate: u8,
     pub fps: u32,
@@ -73,6 +76,7 @@ impl Default for OpenOptions {
             selector: Selector::Auto,
             allow_rgb: false,
             emitter: Vec::new(),
+            known_emitter: true,
             rotate: 0,
             fps: 30,
         }
@@ -117,6 +121,12 @@ impl Camera {
         dev.set_fps(opts.fps);
         if !opts.emitter.is_empty() {
             emitter::apply(&dev, &opts.emitter)?;
+        } else if opts.known_emitter
+            && let Some((controls, _)) = emitter::known_for(&info.path)
+        {
+            // Best effort: a refused built-in value must not make the camera unusable;
+            // the liveness check then reports a dark emitter.
+            let _ = emitter::apply(&dev, &controls);
         }
         let stream = Stream::start(dev, active)?;
         Ok(Self {
