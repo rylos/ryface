@@ -9,6 +9,13 @@ allow-wildcard-paths = true
 
 [advisories]
 yanked = "deny"
+# zbus 5 pulls these in; they were merged into zbus 6 and are only "unmaintained", with no
+# known vulnerability. Remove when ryface moves to zbus 6.
+ignore = [
+  { id = "RUSTSEC-2026-0370", reason = "merged into zbus 6; migration pending" },
+  { id = "RUSTSEC-2026-0371", reason = "merged into zbus 6; migration pending" },
+  { id = "RUSTSEC-2026-0372", reason = "merged into zbus 6; migration pending" },
+]
 
 [sources]
 unknown-registry = "deny"

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Dependencies updated: yanked `serde` and `pin-project-lite` releases and the `serde_json`
+  advisories are gone.
 - Built-in IR emitter command for cameras confirmed by users, sent when the
   configuration gives none (`camera.emitter = "none"` turns it off). First entry: the
   Microdia `0c45:6a15` of the Dell Precision 5570 (#1). `ryface doctor` shows which
