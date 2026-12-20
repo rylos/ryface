@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.5 — 2026-12-20
 
 - Dependencies updated: yanked `serde` and `pin-project-lite` releases and the `serde_json`
   advisories are gone.
