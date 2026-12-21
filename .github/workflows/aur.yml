@@ -11,15 +11,22 @@ on:
 
 jobs:
   makepkg:
-    name: "makepkg ${{ matrix.pkg }}"
+    name: "makepkg ${{ matrix.pkg }} (${{ matrix.rust }})"
     runs-on: ubuntu-latest
     container: archlinux:latest
     strategy:
       fail-fast: false
       matrix:
         pkg: [arch, arch-git]
+        rust: [rust]
+        include:
+          # rustup as the cargo provider, with no default toolchain (issue #2)
+          - pkg: arch
+            rust: rustup
     steps:
       - run: pacman -Syu --noconfirm --needed base-devel git namcap
+      - if: matrix.rust == 'rustup'
+        run: pacman -S --noconfirm --needed rustup
       - uses: actions/checkout@v5
       - name: "build as an unprivileged user"
         run: |
@@ -37,7 +44,8 @@ jobs:
           test -f /usr/lib/security/pam_ryface.so
           if grep -rq pam_ryface.so /etc/pam.d; then echo "package edited PAM"; exit 1; fi
           namcap /home/builder/pkg/*.pkg.tar.zst || true
-      - uses: actions/upload-artifact@v4
+      - if: matrix.rust == 'rust'
+        uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.pkg == 'arch' && 'ryface' || 'ryface-git' }}-pkg
           path: /home/builder/pkg/*.pkg.tar.zst
