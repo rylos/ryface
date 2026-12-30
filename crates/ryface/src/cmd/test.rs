@@ -88,6 +88,8 @@ pub fn run(out: &Output, user: &Option<String>, render: Render, once: bool) -> R
     }
     let threshold = cam["threshold"].as_f64().unwrap_or(0.5) as f32;
     let live_t = cam["liveness"].clone();
+    let att_mode = cam["attention_mode"].as_str().unwrap_or("off").to_string();
+    let att_t = cam["attention"].clone();
     let enrolled = cam["enrolled"].as_bool().unwrap_or(false);
     let proto = super::preview::protocol(render);
     let truecolor =
@@ -178,10 +180,11 @@ pub fn run(out: &Output, user: &Option<String>, render: Render, once: bool) -> R
         };
         let score = obs["score"].as_f64().map(|s| s as f32);
         let live_ok = liveness_ok(&obs["liveness"], &live_t);
-        let color = match (score, live_ok) {
-            (None, _) => Rgb::CYAN,
-            (Some(s), Some(true)) if s >= threshold => Rgb::GREEN,
-            (Some(s), _) if s >= threshold => Rgb::AMBER,
+        let att_ok = att_mode == "off" || obs["attention"]["state"].as_str() == Some("ok");
+        let color = match (score, live_ok, att_ok) {
+            (None, _, _) => Rgb::CYAN,
+            (Some(s), Some(true), true) if s >= threshold => Rgb::GREEN,
+            (Some(s), _, _) if s >= threshold => Rgb::AMBER,
             _ => Rgb::RED,
         };
         if let Some(b) = obs["face"]["bbox"].as_array() {
@@ -202,7 +205,7 @@ pub fn run(out: &Output, user: &Option<String>, render: Render, once: bool) -> R
             canvas.width,
             canvas.height,
             cols,
-            rows.saturating_sub(6).max(1),
+            rows.saturating_sub(7).max(1),
             cell,
         );
         let _ = write!(
@@ -210,11 +213,16 @@ pub fn run(out: &Output, user: &Option<String>, render: Render, once: bool) -> R
             "\x1b[H{}",
             term::encode(proto, &canvas, iw, ih, cell, truecolor)
         );
+        let panel_cfg = PanelCfg {
+            threshold,
+            liveness: &live_t,
+            att_mode: &att_mode,
+            attention: &att_t,
+            enrolled,
+        };
         let lines = panel(
             obs,
-            threshold,
-            &live_t,
-            enrolled,
+            &panel_cfg,
             frames.len(),
             last_decision
                 .as_ref()
@@ -239,14 +247,22 @@ fn liveness_ok(l: &Value, t: &Value) -> Option<bool> {
     )
 }
 
-fn panel(
-    obs: &Value,
+struct PanelCfg<'a> {
     threshold: f32,
-    t: &Value,
+    liveness: &'a Value,
+    att_mode: &'a str,
+    attention: &'a Value,
     enrolled: bool,
-    fps: usize,
-    decision: Option<&Value>,
-) -> Vec<String> {
+}
+
+fn panel(obs: &Value, cfg: &PanelCfg<'_>, fps: usize, decision: Option<&Value>) -> Vec<String> {
+    let PanelCfg {
+        threshold,
+        liveness: t,
+        att_mode,
+        attention: att_t,
+        enrolled,
+    } = *cfg;
     const G: &str = "\x1b[32m";
     const R: &str = "\x1b[31m";
     const Y: &str = "\x1b[33m";
@@ -298,17 +314,56 @@ fn panel(
             }
         ));
     }
+    let a = &obs["attention"];
+    if a.is_null() {
+        v.push(format!(" attention  mode {att_mode}  -"));
+    } else {
+        let eyes = a["eyes_open"].as_f64().unwrap_or(0.0);
+        let min_eyes = att_t["min_eyes_open"].as_f64().unwrap_or(0.22);
+        let max_gyaw = att_t["max_gaze_yaw_deg"].as_f64().unwrap_or(18.0);
+        let max_up = att_t["max_gaze_up_deg"].as_f64().unwrap_or(18.0);
+        let max_down = att_t["max_gaze_down_deg"].as_f64().unwrap_or(12.0);
+        let yaw = a["head_yaw"].as_f64().unwrap_or(0.0);
+        let max_yaw = att_t["max_head_yaw"].as_f64().unwrap_or(0.28);
+        let state = a["state"].as_str().unwrap_or("?");
+        let ec = if eyes >= min_eyes { G } else { R };
+        let gaze_str = match (a["gaze_yaw_deg"].as_f64(), a["gaze_pitch_deg"].as_f64()) {
+            (Some(gyaw), Some(gpitch)) => {
+                let v_lim = if gpitch >= 0.0 { max_up } else { max_down };
+                let gaze_r2 = (gyaw / max_gyaw).powi(2) + (gpitch / v_lim).powi(2);
+                let gc = if max_gyaw > 0.0 && v_lim > 0.0 && gaze_r2 <= 1.0 {
+                    G
+                } else {
+                    R
+                };
+                format!("{gc}({gyaw:+.0}°,{gpitch:+.0}°){N}")
+            }
+            _ => "-".to_string(),
+        };
+        let yc = if yaw.abs() <= max_yaw { G } else { R };
+        let sc = if state == "ok" { G } else { Y };
+        let state_label = state.replace('_', " ");
+        let mode_note = if att_mode == "off" {
+            format!(" {Y}(off){N}")
+        } else {
+            format!(" ({att_mode})")
+        };
+        v.push(format!(
+            " attention  {sc}{state_label}{N}{mode_note}   eyes {ec}{eyes:.2}{N}   gaze {gaze_str}   yaw {yc}{yaw:+.2}{N}"
+        ));
+    }
     let hint = obs["reject"]
         .as_str()
         .map(|r| r.replace('_', " "))
         .unwrap_or_else(|| "face ok".into());
     v.push(format!(
-        " face       {}  faces {}  light {}  detect {:.0} ms  embed {:.0} ms  {fps} fps",
+        " face       {}  faces {}  light {}  detect {:.0} ms  embed {:.0} ms  att {:.0} ms  {fps} fps",
         hint,
         obs["faces"],
         obs["light"].as_str().unwrap_or("?"),
         obs["detect_ms"].as_f64().unwrap_or(0.0),
-        obs["embed_ms"].as_f64().unwrap_or(0.0)
+        obs["embed_ms"].as_f64().unwrap_or(0.0),
+        obs["attention_ms"].as_f64().unwrap_or(0.0),
     ));
     v.push(match decision {
         Some(d) => {
@@ -331,8 +386,14 @@ fn panel(
 }
 
 fn print_decision(d: &Value, threshold: f32) {
+    let reason = d["reason"].as_str().unwrap_or("");
+    let reason_note = if !reason.is_empty() && reason != "match" && reason != "no_match" {
+        format!("  reason {reason}")
+    } else {
+        String::new()
+    };
     println!(
-        "{}  score {}  threshold {threshold:.2}  liveness {}  {} ms",
+        "{}  score {}  threshold {threshold:.2}  liveness {}{reason_note}  {} ms",
         d["decision"].as_str().unwrap_or("?"),
         d["best_score"]
             .as_f64()
@@ -350,7 +411,15 @@ fn decision_result(d: &Value) -> Result<(), Failure> {
     match d["decision"].as_str() {
         Some("match") => Ok(()),
         Some("spoof") => Err(Failure::new(ExitCode::Spoof, "liveness check failed")),
-        _ => Err(Failure::new(ExitCode::NoMatch, "no match")),
+        _ => {
+            let msg = match d["reason"].as_str() {
+                Some("eyes_closed") => "eyes closed",
+                Some("looking_away") => "looking away",
+                Some("head_turned") => "head turned",
+                _ => "no match",
+            };
+            Err(Failure::new(ExitCode::NoMatch, msg))
+        }
     }
 }
 

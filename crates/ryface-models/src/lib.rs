@@ -14,21 +14,44 @@ pub struct Model {
     pub source: &'static str,
 }
 
+static YUNET_BYTES: &[u8] = include_bytes!("../../../models/face_detection_yunet_2023mar.onnx");
+static SFACE_BYTES: &[u8] = include_bytes!("../../../models/face_recognition_sface_2021dec.onnx");
+static IRIS_BYTES: &[u8] = include_bytes!("../../../models/iris_landmark.tflite");
+static GAZE_BYTES: &[u8] = include_bytes!("../../../models/gaze_estimation_adas_0002.onnx");
+
 /// YuNet face detector (OpenCV Zoo, 2023mar): boxes, five landmarks, scores.
-pub const YUNET: Model = Model {
+pub static YUNET: Model = Model {
     id: "yunet-2023mar",
-    bytes: include_bytes!("../../../models/face_detection_yunet_2023mar.onnx"),
+    bytes: YUNET_BYTES,
     license: "MIT",
     source: "https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet",
 };
 
 /// SFace face recognizer (OpenCV Zoo, 2021dec): 128-d embeddings from 112×112 aligned crops.
-pub const SFACE: Model = Model {
+pub static SFACE: Model = Model {
     id: "sface-2021dec",
-    bytes: include_bytes!("../../../models/face_recognition_sface_2021dec.onnx"),
+    bytes: SFACE_BYTES,
     license: "Apache-2.0",
     source: "https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface",
 };
 
+/// MediaPipe iris & eye-contour landmark model: 71 eyelid/brow points + 5 iris points from
+/// 64×64 eye crops.
+pub static IRIS: Model = Model {
+    id: "mediapipe-iris",
+    bytes: IRIS_BYTES,
+    license: "Apache-2.0",
+    source: "https://github.com/google-ai-edge/mediapipe",
+};
+
+/// Intel Open Model Zoo ADAS gaze estimation model: 3-D gaze vector from 60×60 eye crops
+/// and head pose angles.
+pub static GAZE: Model = Model {
+    id: "gaze-estimation-adas-0002",
+    bytes: GAZE_BYTES,
+    license: "Apache-2.0",
+    source: "https://github.com/openvinotoolkit/open_model_zoo/tree/master/models/intel/gaze-estimation-adas-0002",
+};
+
 /// All embedded models.
-pub const ALL: &[Model] = &[YUNET, SFACE];
+pub static ALL: &[&Model] = &[&YUNET, &SFACE, &IRIS, &GAZE];

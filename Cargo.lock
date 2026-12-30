@@ -718,6 +718,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 
 [[package]]
+name = "flatbuffers"
+version = "25.12.19"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "35f6839d7b3b98adde531effaf34f0c2badc6f4735d26fe74709d8e513a96ef3"
+dependencies = [
+ "bitflags",
+ "rustc_version",
+]
+
+[[package]]
 name = "float-ord"
 version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1568,6 +1578,7 @@ dependencies = [
  "ryface-models",
  "thiserror",
  "tract-onnx",
+ "tract-tflite",
  "zune-jpeg",
 ]
 
@@ -2088,6 +2099,17 @@ dependencies = [
  "rustfft",
  "tract-extra",
  "tract-nnef",
+]
+
+[[package]]
+name = "tract-tflite"
+version = "0.23.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a53f7c49c5aa54526da01a4d363d9724f8593eae788a7619939958b485d0ea84"
+dependencies = [
+ "derive-new",
+ "flatbuffers",
+ "tract-core",
 ]
 
 [[package]]

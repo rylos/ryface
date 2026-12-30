@@ -14,6 +14,7 @@ timeout_ms = 4000
 frames_required = 2
 threshold = "standard"   # strict | standard | relaxed | <number>
 liveness = "standard"    # standard | strict (cannot be turned off: a photo must never unlock)
+attention = "off"        # off | eyes-open | gaze (liveness = "strict" requires at least eyes-open)
 lid_closed = "unavailable"
 lockout_after = 5
 
@@ -36,6 +37,15 @@ max_pitch = 0.6
 min_response = 1.12
 min_relief = 1.08
 min_curvature = 0.035
+
+# Advanced. Attention check thresholds (eyes open + 3-D gaze + head facing the screen).
+# Enabled with `auth.attention = "eyes-open"` or `"gaze"` (or `auth.liveness = "strict"`).
+[attention]
+min_eyes_open = 0.22     # eyelid height/width on IR (closed eyes read ~0.10–0.20)
+max_head_yaw = 0.28      # head turn relative to enrolled frontal pose
+max_gaze_yaw_deg = 18.0  # horizontal gaze deviation from baseline (degrees)
+max_gaze_up_deg = 18.0   # upward gaze deviation from baseline (degrees)
+max_gaze_down_deg = 12.0 # downward gaze deviation from baseline (degrees)
 
 [daemon]
 idle_timeout = 30   # seconds without requests before ryfaced exits (like fprintd); 0 = at once.

@@ -1,6 +1,7 @@
 //! Core of ryface: configuration, quality gate, liveness, matching, the encrypted
 //! template store and the frame-by-frame verification logic.
 
+pub mod attention;
 pub mod config;
 pub mod liveness;
 pub mod matcher;

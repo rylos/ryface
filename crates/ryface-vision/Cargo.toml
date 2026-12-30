@@ -12,6 +12,7 @@ authors.workspace = true
 ryface-models.workspace = true
 thiserror.workspace = true
 tract-onnx = "0.23"
+tract-tflite = "0.23"
 
 [dev-dependencies]
 zune-jpeg = "0.5"

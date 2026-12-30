@@ -103,13 +103,14 @@ impl Face1 {
         let uid = call.target.uid;
         let r = unblock(move || st.verify(uid, Duration::from_millis(timeout as u64))).await;
         eprintln!(
-            "verify user={} caller={} result={:?} reason={} score={:?} live={:?} {}ms",
+            "verify user={} caller={} result={:?} reason={} score={:?} live={:?} attention={:?} {}ms",
             call.target.name,
             call.caller,
             r.result,
             r.reason,
             r.best_score,
             r.liveness.map(|l| l.live),
+            r.attention.map(|a| a.state),
             r.duration_ms
         );
         reply(r)
@@ -291,6 +292,9 @@ impl Face1 {
             .load(call.target.uid)
             .map(|t| t.sets.len())
             .unwrap_or(0);
+        let selected_is_ir = selected
+            .as_ref()
+            .is_none_or(|c| c.kind == ryface_camera::NodeKind::Ir);
         Ok(json(&serde_json::json!({
             "v": 1,
             "version": env!("CARGO_PKG_VERSION"),
@@ -300,6 +304,8 @@ impl Face1 {
             "quality": self.st.cfg().quality,
             "calibration": self.st.cfg().calibration.clone(),
             "liveness": self.st.liveness_thresholds(),
+            "attention_mode": self.st.attention_mode(),
+            "attention": self.st.attention_thresholds(selected_is_ir),
             "timeout_ms": self.st.cfg().auth.timeout_ms,
             "user": call.target.name,
             "enrolled_models": enrolled,

@@ -37,6 +37,9 @@ pub struct TemplateSet {
     /// Stable name of the camera used.
     pub camera: String,
     pub embeddings: Vec<Vec<f32>>,
+    /// Screen-looking attention baseline captured during enrolment (absent in older models).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attention: Option<crate::attention::Baseline>,
 }
 
 impl UserTemplates {
@@ -54,6 +57,22 @@ impl UserTemplates {
             .iter()
             .filter(move |s| s.model == model)
             .flat_map(|s| s.embeddings.iter().map(|e| e.as_slice()))
+    }
+
+    /// Embeddings usable with `model`, paired with their set's optional attention baseline.
+    pub fn entries_for<'a>(
+        &'a self,
+        model: &'a str,
+    ) -> Vec<(&'a [f32], Option<crate::attention::Baseline>)> {
+        self.sets
+            .iter()
+            .filter(|s| s.model == model)
+            .flat_map(|s| {
+                s.embeddings
+                    .iter()
+                    .map(move |e| (e.as_slice(), s.attention))
+            })
+            .collect()
     }
 }
 
@@ -244,6 +263,7 @@ mod tests {
             model: "sface-2021dec".into(),
             camera: "by-path:x".into(),
             embeddings: vec![vec![0.5; 128]],
+            attention: None,
         }
     }
 
@@ -291,5 +311,13 @@ mod tests {
         s.save(&t).expect("save");
         assert!(s.users().is_empty());
         fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn legacy_json_without_attention_deserialises() {
+        let legacy = r#"{"format":1,"uid":1000,"sets":[{"id":"abcd","label":"default","created":1,"model":"sface-2021dec","camera":"by-path:x","embeddings":[[0.5,0.5]]}]}"#;
+        let t: UserTemplates = serde_json::from_str(legacy).expect("legacy parses");
+        assert_eq!(t.sets.len(), 1);
+        assert_eq!(t.sets[0].attention, None);
     }
 }

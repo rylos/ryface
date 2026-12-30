@@ -309,11 +309,11 @@ enrolment (`/var/lib/ryface/calibration.toml`), `/etc/ryface/config.toml` and
 picks up changes within a second, and an invalid file is refused while the previous
 configuration stays in use.
 
-Advanced users can tune `auth.threshold` (similarity), `[quality]` (distance, light,
-sharpness, head angle) and `[liveness]`. Similarity and liveness can be made stricter but
-never weaker than the safe minimum: such a configuration is refused.
-`ryface enroll --calibrate` measures again, for example after moving the camera. See
-[data/config.toml](data/config.toml).
+Advanced users can tune `auth.threshold` (similarity), `auth.attention` (`off`,
+`eyes-open` or `gaze`), `[quality]` (distance, light, sharpness, head angle),
+`[liveness]` and `[attention]`. Similarity and liveness can be made stricter but never
+weaker than the safe minimum: such a configuration is refused. `ryface enroll --calibrate`
+measures again, for example after moving the camera. See [data/config.toml](data/config.toml).
 
 ## How it works
 
@@ -326,6 +326,7 @@ never weaker than the safe minimum: such a configuration is refused.
    trusts only the real daemon           │ YuNet: face + landmarks
                                          │ SFace: 128-d face embedding
                                          │ liveness: IR relief, lit vs unlit
+                                         │ optional attention: eyes open + 3-D gaze
                                          ▼
                               encrypted models in /var/lib/ryface
 ```
@@ -347,7 +348,9 @@ lid closed, remote session, lockout) falls through to the password at once.
   are refused, and similarity and liveness cannot be set below the safe minimum.
 
 The full threat model is in [04-security](docs/phase0/04-security.md). `liveness = "strict"`
-in `[auth]` asks for more evidence before unlocking. Found a way to fool it? Please
+in `[auth]` asks for more evidence before unlocking (including open eyes), and
+`attention = "gaze"` additionally requires head orientation and 3-D gaze toward the
+screen. Found a way to fool it? Please
 [open an issue](https://github.com/rylos/ryface/issues) asking for a private contact, without
 the details.
 
@@ -368,8 +371,9 @@ the details.
 
 ## License
 
-**MIT OR Apache-2.0**, at your option. Embedded models: YuNet (MIT) and SFace (Apache-2.0),
-from the OpenCV Zoo; see [models/MODELS.md](models/MODELS.md).
+**MIT OR Apache-2.0**, at your option. Embedded models: YuNet (MIT) and SFace (Apache-2.0)
+from the OpenCV Zoo, MediaPipe Iris Landmark (Apache-2.0), and Intel Open Model Zoo
+`gaze-estimation-adas-0002` (Apache-2.0); see [models/MODELS.md](models/MODELS.md).
 
 <sub>ryface is an independent project, not affiliated with Howdy, Microsoft or Windows Hello.
 Windows Hello is a trademark of Microsoft Corporation, named here only for comparison.</sub>

@@ -7,7 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
-include = ["src/**", "build.rs", "../../models/*.onnx", "../../models/LICENSE.*"]
+include = ["src/**", "build.rs", "../../models/*.onnx", "../../models/*.tflite", "../../models/LICENSE.*"]
 
 [dependencies]
 

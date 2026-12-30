@@ -40,8 +40,9 @@ pub fn status(out: &Output) -> Result<(), Failure> {
         }
     );
     println!(
-        "threshold   {:.2} similarity, liveness required, timeout {} ms",
+        "threshold   {:.2} similarity, liveness required, attention {}, timeout {} ms",
         s["threshold"].as_f64().unwrap_or(0.0),
+        s["attention_mode"].as_str().unwrap_or("off"),
         s["timeout_ms"]
     );
     Ok(())

@@ -74,6 +74,7 @@ pub struct VerifyReply {
     pub best_score: Option<f32>,
     pub threshold: f32,
     pub liveness: Option<ryface_core::liveness::Verdict>,
+    pub attention: Option<ryface_core::attention::Sample>,
     pub frames: usize,
     pub duration_ms: u64,
 }
@@ -87,6 +88,7 @@ impl VerifyReply {
             best_score: None,
             threshold: 0.0,
             liveness: None,
+            attention: None,
             frames: 0,
             duration_ms: 0,
         }
@@ -199,6 +201,15 @@ impl State {
             &cfg.liveness,
             cfg.auth.liveness == ryface_core::config::Liveness::Strict,
         )
+    }
+
+    pub fn attention_mode(&self) -> ryface_core::attention::AttentionMode {
+        let cfg = self.cfg();
+        ryface_core::attention::effective_mode(cfg.auth.attention, cfg.auth.liveness)
+    }
+
+    pub fn attention_thresholds(&self, is_ir: bool) -> ryface_core::attention::Thresholds {
+        ryface_core::attention::effective(&self.cfg().attention, is_ir)
     }
 
     fn limits(&self) -> Limits {
@@ -376,8 +387,8 @@ impl State {
             Err(e) => return VerifyReply::unavailable(Unavailable::NotEnrolled, e.to_string()),
         };
         let model = ryface_models::SFACE.id;
-        let embeddings: Vec<&[f32]> = templates.embeddings_for(model).collect();
-        if embeddings.is_empty() {
+        let entries = templates.entries_for(model);
+        if entries.is_empty() {
             return VerifyReply::unavailable(Unavailable::NotEnrolled, "no face enrolled");
         }
         let engine = match self.engine() {
@@ -393,14 +404,20 @@ impl State {
             Ok(c) => c,
             Err(r) => return r,
         };
+        let is_ir = cam.info.kind == ryface_camera::NodeKind::Ir;
+        let attention_mode = self.attention_mode();
         let params = VerifyParams {
             timeout,
             threshold: self.threshold(),
             frames_required: self.cfg().auth.frames_required as usize,
             liveness: self.liveness_thresholds(),
+            attention: attention_mode,
         };
         let mut tracker = Tracker::new();
         tracker.limits = self.limits();
+        tracker.attention_mode = attention_mode;
+        tracker.attention_thresholds = self.attention_thresholds(is_ir);
+        tracker.attention_min_score = Some(params.threshold);
         let mut v = Verifier::new(params);
         let outcome = loop {
             if v.timed_out() {
@@ -411,7 +428,7 @@ impl State {
                 Err(ryface_camera::Error::Timeout(_)) => continue,
                 Err(e) => return VerifyReply::unavailable(Unavailable::NoCamera, e.to_string()),
             };
-            let o = tracker.observe(&engine, &frame, embeddings.iter().copied());
+            let o = tracker.observe_entries(&engine, &frame, &entries);
             if let Some(out) = v.push(&o) {
                 break out;
             }
@@ -430,6 +447,7 @@ impl State {
             best_score: outcome.best_score,
             threshold: params.threshold,
             liveness: outcome.liveness,
+            attention: outcome.attention,
             frames: outcome.frames,
             duration_ms: outcome.duration_ms,
         }
@@ -471,8 +489,12 @@ impl State {
             .ok_or("camera busy")?;
         let mut cam = self.open_camera().map_err(|r| r.reason)?;
         let camera_name = cam.info.stable_name();
+        let is_ir = cam.info.kind == ryface_camera::NodeKind::Ir;
+        let att_thresholds = self.attention_thresholds(is_ir);
         let mut tracker = Tracker::new();
         tracker.reject_multiple = true;
+        // `always_measure_attention` toggles eye/gaze measurement on frontal poses only.
+        tracker.attention_thresholds = att_thresholds;
         let needs_calibration = calibrate
             || self
                 .cfg()
@@ -490,6 +512,7 @@ impl State {
         let mut embeddings: Vec<Vec<f32>> = Vec::new();
         let mut live = Vec::new();
         let mut center = (0f32, 0f32); // reference yaw/pitch from the frontal samples
+        let mut gaze_acc = (0f32, 0f32, 0f32, 0u32); // sum(gaze_x, gaze_y, eyes_open), count
         let mut step = 0usize;
         let mut step_started = Instant::now();
         let mut last_take = Instant::now() - Duration::from_secs(1);
@@ -527,6 +550,8 @@ impl State {
                 Err(ryface_camera::Error::Timeout(_)) => continue,
                 Err(e) => return Err(e.to_string()),
             };
+            // Only measure eye openness and 3-D gaze while capturing the frontal samples.
+            tracker.always_measure_attention = PLAN.get(step) == Some(&Pose::Center);
             let o = tracker.observe(&engine, &frame, std::iter::empty());
             if let (Some(l), true) = (o.liveness, o.quality.is_some()) {
                 live.push(l);
@@ -562,13 +587,22 @@ impl State {
             let mut took = false;
             if let (Some(e), Some(q), Some(pose)) = (o.embedding, o.quality, want) {
                 let (dy, dp) = (q.yaw - center.0, q.pitch - center.1);
-                let reached = match pose {
-                    Pose::Center => q.yaw.abs() < 0.2 && q.pitch.abs() < 0.35,
-                    Pose::Left => dy > 0.18,
-                    Pose::Right => dy < -0.18,
-                    Pose::Up => dp < -0.15,
-                    Pose::Down => dp > 0.15,
-                };
+                // Reject blinks during frontal enrolment without blocking users whose
+                // natural resting eye openness sits slightly below `min_eyes_open`.
+                let enroll_min_open = att_thresholds.min_eyes_open.min(0.16);
+                let eyes_open_ok = pose != Pose::Center
+                    || o.eyes.is_none_or(|er| er.min_openness() >= enroll_min_open);
+                if pose == Pose::Center && !eyes_open_ok {
+                    hint = format!("open your eyes — {instruction}");
+                }
+                let reached = eyes_open_ok
+                    && match pose {
+                        Pose::Center => q.yaw.abs() < 0.2 && q.pitch.abs() < 0.35,
+                        Pose::Left => dy > 0.18,
+                        Pose::Right => dy < -0.18,
+                        Pose::Up => dp < -0.15,
+                        Pose::Down => dp > 0.15,
+                    };
                 if reached && last_take.elapsed() >= Duration::from_millis(250) {
                     if pose == Pose::Center {
                         let n = embeddings.len() as f32;
@@ -576,6 +610,16 @@ impl State {
                             (center.0 * n + q.yaw) / (n + 1.0),
                             (center.1 * n + q.pitch) / (n + 1.0),
                         );
+                        if let (Some(er), Some(gr)) = (o.eyes, o.gaze)
+                            && gr.yaw_deg.is_finite()
+                            && gr.pitch_deg.is_finite()
+                            && er.min_openness().is_finite()
+                        {
+                            gaze_acc.0 += gr.yaw_deg;
+                            gaze_acc.1 += gr.pitch_deg;
+                            gaze_acc.2 += er.min_openness();
+                            gaze_acc.3 += 1;
+                        }
                     }
                     embeddings.push(e);
                     last_take = Instant::now();
@@ -605,6 +649,16 @@ impl State {
                 ));
             }
         }
+        let attention = (gaze_acc.3 > 0).then(|| {
+            let n = gaze_acc.3 as f32;
+            ryface_core::attention::Baseline {
+                head_yaw: center.0,
+                gaze_yaw_deg: gaze_acc.0 / n,
+                gaze_pitch_deg: gaze_acc.1 / n,
+                eyes_open: gaze_acc.2 / n,
+            }
+            .sanitised()
+        });
         let set = TemplateSet {
             id: store::new_id(),
             label: label.to_string(),
@@ -615,6 +669,7 @@ impl State {
             model: ryface_models::SFACE.id.into(),
             camera: camera_name,
             embeddings,
+            attention,
         };
         let mut t = self.store.load(uid).map_err(|e| e.to_string())?;
         t.sets.push(set.clone());
@@ -671,17 +726,17 @@ impl State {
             .store
             .load(uid)
             .unwrap_or_else(|_| store::UserTemplates::empty(uid));
-        let embeddings: Vec<Vec<f32>> = templates
-            .embeddings_for(ryface_models::SFACE.id)
-            .map(|e| e.to_vec())
-            .collect();
+        let entries = templates.entries_for(ryface_models::SFACE.id);
         let fmt = cam.format();
         let threshold = self.threshold();
+        let is_ir = cam.info.kind == ryface_camera::NodeKind::Ir;
+        let attention_mode = self.attention_mode();
+        let attention_thresholds = self.attention_thresholds(is_ir);
         if !send(
             &mut out,
             serde_json::json!({"v":1,"kind":"camera","path":cam.info.path,"stable_name":cam.info.stable_name(),
-                "width":fmt.width,"height":fmt.height,"enrolled":!embeddings.is_empty(),"threshold":threshold,
-                "liveness":self.liveness_thresholds()}),
+                "width":fmt.width,"height":fmt.height,"enrolled":!entries.is_empty(),"threshold":threshold,
+                "liveness":self.liveness_thresholds(),"attention_mode":attention_mode,"attention":attention_thresholds}),
             None,
         ) {
             return;
@@ -691,9 +746,13 @@ impl State {
             threshold,
             frames_required: self.cfg().auth.frames_required as usize,
             liveness: self.liveness_thresholds(),
+            attention: attention_mode,
         };
         let mut tracker = Tracker::new();
         tracker.limits = self.limits();
+        tracker.attention_mode = attention_mode;
+        tracker.attention_thresholds = attention_thresholds;
+        tracker.always_measure_attention = true;
         let mut verifier = Verifier::new(params);
         loop {
             if self.preempt.load(Ordering::SeqCst) {
@@ -716,7 +775,7 @@ impl State {
                     return;
                 }
             };
-            let o = tracker.observe(&engine, &frame, embeddings.iter().map(|e| e.as_slice()));
+            let o = tracker.observe_entries(&engine, &frame, &entries);
             let img = frame_image(&frame);
             let header = serde_json::json!({"v":1,"kind":"frame","observation":o,
                 "image":{"width":img.width,"height":img.height,"channels":img.channels,"bytes":img.data.len()}});
@@ -724,7 +783,7 @@ impl State {
                 return;
             }
             self.touch();
-            if !embeddings.is_empty() {
+            if !entries.is_empty() {
                 let decided = verifier
                     .push(&o)
                     .or_else(|| verifier.timed_out().then(|| verifier.finish()));

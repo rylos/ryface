@@ -2,12 +2,16 @@
 //! pure-Rust tract inference engine.
 
 pub mod align;
+pub mod gaze;
 pub mod image;
+pub mod iris;
 pub mod sface;
 pub mod yunet;
 
 pub use align::{ALIGNED_SIZE, align_face};
+pub use gaze::{GazeEstimator, GazeReading};
 pub use image::Image;
+pub use iris::{EyesReading, IrisDetector};
 pub use sface::Embedder;
 pub use yunet::{Detector, Face};
 

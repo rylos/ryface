@@ -7,6 +7,7 @@
 //! 3. `/etc/ryface/config.toml`;
 //! 4. `/etc/ryface/config.d/*.toml` in lexical order.
 
+use crate::attention::AttentionMode;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -40,6 +41,8 @@ pub struct Config {
     pub privacy: PrivacyConfig,
     pub quality: QualityConfig,
     pub liveness: LivenessConfig,
+    #[serde(default)]
+    pub attention: AttentionConfig,
     pub daemon: DaemonConfig,
     /// Written by the enrolment calibration (state directory), informational.
     #[serde(default)]
@@ -88,6 +91,34 @@ pub const LIVENESS_FLOOR: LivenessConfig = LivenessConfig {
     min_relief: 1.08,
     min_curvature: 0.035,
 };
+
+/// Attention check thresholds (eyes open + 3-D gaze + head facing the screen).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AttentionConfig {
+    /// Minimum eyelid height/width ratio on IR cameras.
+    pub min_eyes_open: f32,
+    /// Maximum horizontal head yaw relative to the enrolled frontal pose.
+    pub max_head_yaw: f32,
+    /// Maximum horizontal gaze deviation from baseline in degrees.
+    pub max_gaze_yaw_deg: f32,
+    /// Maximum upward gaze deviation from baseline in degrees.
+    pub max_gaze_up_deg: f32,
+    /// Maximum downward gaze deviation from baseline in degrees.
+    pub max_gaze_down_deg: f32,
+}
+
+impl Default for AttentionConfig {
+    fn default() -> Self {
+        Self {
+            min_eyes_open: 0.22,
+            max_head_yaw: 0.28,
+            max_gaze_yaw_deg: 18.0,
+            max_gaze_up_deg: 18.0,
+            max_gaze_down_deg: 12.0,
+        }
+    }
+}
 
 /// Lowest similarity threshold accepted in the configuration.
 pub const THRESHOLD_FLOOR: f32 = 0.40;
@@ -150,6 +181,8 @@ pub struct AuthConfig {
     pub frames_required: u32,
     pub threshold: Threshold,
     pub liveness: Liveness,
+    #[serde(default)]
+    pub attention: AttentionMode,
     pub lid_closed: LidPolicy,
     pub lockout_after: u32,
 }
@@ -373,6 +406,17 @@ impl Config {
                 "quality limits out of range (min_eye_distance >= 10, brightness 0..255, max_yaw <= 0.8, max_pitch <= 1)".into(),
             ));
         }
+        let a = &self.attention;
+        if !(0.14..=0.50).contains(&a.min_eyes_open)
+            || !(0.10..=0.80).contains(&a.max_head_yaw)
+            || !(5.0..=60.0).contains(&a.max_gaze_yaw_deg)
+            || !(5.0..=60.0).contains(&a.max_gaze_up_deg)
+            || !(5.0..=60.0).contains(&a.max_gaze_down_deg)
+        {
+            return Err(ConfigError::Invalid(
+                "attention limits out of range (min_eyes_open 0.14..0.50, max_head_yaw 0.10..0.80, max_gaze_*_deg 5..60)".into(),
+            ));
+        }
         Ok(())
     }
 
@@ -472,5 +516,34 @@ mod tests {
         ])
         .expect_err("unknown key");
         assert!(e.to_string().contains("bogus"));
+    }
+
+    #[test]
+    fn attention_config_parses_and_validates() {
+        let c = Config::from_tables(vec![
+            ("d".into(), DEFAULTS.into()),
+            (
+                "o".into(),
+                "[auth]\nattention = \"gaze\"\n[attention]\nmin_eyes_open = 0.24\nmax_gaze_yaw_deg = 22.0\n".into(),
+            ),
+        ])
+        .expect("valid");
+        assert_eq!(c.auth.attention, AttentionMode::Gaze);
+        assert_eq!(c.attention.min_eyes_open, 0.24);
+        assert_eq!(c.attention.max_gaze_yaw_deg, 22.0);
+        assert!(
+            Config::from_tables(vec![
+                ("d".into(), DEFAULTS.into()),
+                ("o".into(), "[attention]\nmin_eyes_open = 0.9\n".into()),
+            ])
+            .is_err()
+        );
+        assert!(
+            Config::from_tables(vec![
+                ("d".into(), DEFAULTS.into()),
+                ("o".into(), "[attention]\nmin_eyes_open = 0.05\n".into()),
+            ])
+            .is_err()
+        );
     }
 }

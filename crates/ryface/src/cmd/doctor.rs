@@ -143,6 +143,16 @@ pub fn checks() -> Vec<Check> {
                     ),
                 )),
             }
+            if let Some(mode) = s["attention_mode"].as_str() {
+                let msg = match mode {
+                    "gaze" => "gaze (eyes open + gaze check enabled)".to_string(),
+                    "eyes-open" => "eyes-open (requires open eyes)".to_string(),
+                    _ => {
+                        "off (enable with `sudo ryface config set auth.attention gaze`)".to_string()
+                    }
+                };
+                v.push(check("attention", Level::Ok, msg));
+            }
             if s["locked_out"].as_bool() == Some(true) {
                 v.push(check(
                     "lockout",

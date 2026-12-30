@@ -25,6 +25,15 @@ pub fn best_score<'a>(
         .max_by(f32::total_cmp)
 }
 
+/// Best similarity of `probe` against `(embedding, payload)` pairs, returning both the
+/// score and the matched payload (e.g. a template set's enrolled attention baseline).
+pub fn best_match<T: Copy>(probe: &[f32], entries: &[(&[f32], T)]) -> Option<(f32, T)> {
+    entries
+        .iter()
+        .map(|(tpl, meta)| (ryface_vision::cosine(probe, tpl), *meta))
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

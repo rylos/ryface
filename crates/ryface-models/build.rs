@@ -13,6 +13,14 @@ const MODELS: &[(&str, &str)] = &[
         "face_recognition_sface_2021dec.onnx",
         "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79",
     ),
+    (
+        "iris_landmark.tflite",
+        "d1744d2a09c25f501d39eba4faff47e53ecca8852c5ce19bce8eeac39357521f",
+    ),
+    (
+        "gaze_estimation_adas_0002.onnx",
+        "e6bde9fde3db47e8bab4a32e32e94932e6d1dcf8861ff6854dbe50456b72a4b6",
+    ),
 ];
 
 fn main() {

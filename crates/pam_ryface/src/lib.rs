@@ -63,7 +63,7 @@ pub fn precheck(session: &SessionInfo, user: Option<&str>) -> Option<Outcome> {
 pub fn outcome(a: &Answer) -> Outcome {
     match a {
         Answer::Match => Outcome::Success,
-        Answer::NoMatch | Answer::Spoof => Outcome::Failure,
+        Answer::NoMatch | Answer::Inattentive(_) | Answer::Spoof => Outcome::Failure,
         Answer::Unavailable(u) => Outcome::Unavailable(*u),
     }
 }
@@ -120,6 +120,10 @@ impl<M: ModuleClient> PamModule<M> for RyfaceModule {
             if !options.quiet {
                 match answer {
                     Answer::NoMatch => handle.info_msg("Face not recognised"),
+                    Answer::Inattentive("eyes_closed") => {
+                        handle.info_msg("Open your eyes and look at the camera")
+                    }
+                    Answer::Inattentive(_) => handle.info_msg("Look at the screen to unlock"),
                     Answer::Spoof => handle.info_msg("Face rejected by the liveness check"),
                     _ => {}
                 }
@@ -168,6 +172,12 @@ mod tests {
     #[test]
     fn answers_map_to_pam() {
         assert_eq!(outcome(&Answer::Match).into_pam(), Ok(()));
+        for reason in ["eyes_closed", "looking_away", "head_turned"] {
+            assert_eq!(
+                outcome(&Answer::Inattentive(reason)).into_pam(),
+                Err(ErrorCode::AuthenticationError)
+            );
+        }
         assert_eq!(
             outcome(&Answer::Spoof).into_pam(),
             Err(ErrorCode::AuthenticationError)

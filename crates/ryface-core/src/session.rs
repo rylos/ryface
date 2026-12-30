@@ -1,16 +1,24 @@
 //! Frame-by-frame analysis shared by verification, enrolment and `ryface test`.
 
+use crate::attention::{self, AttentionMode, AttentionState};
 use crate::liveness::{self, Sample, Thresholds, Verdict};
 use crate::quality::{self, Limits, Quality, Reject};
 use ryface_camera::Frame;
-use ryface_vision::{Detector, Embedder, Face, Image, align_face};
+use ryface_vision::{
+    Detector, Embedder, EyesReading, Face, GazeEstimator, GazeReading, Image, IrisDetector,
+    align_face,
+};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// The loaded models.
+/// The loaded models. Attention models (`iris`, `gaze`) are initialised lazily on first
+/// use so `auth.attention = "off"` pays zero extra RAM or startup latency.
 #[derive(Debug)]
 pub struct Engine {
     pub detector: Detector,
     pub embedder: Embedder,
+    iris: Mutex<Option<Arc<IrisDetector>>>,
+    gaze: Mutex<Option<Arc<GazeEstimator>>>,
 }
 
 impl Engine {
@@ -18,7 +26,29 @@ impl Engine {
         Ok(Self {
             detector: Detector::new()?,
             embedder: Embedder::new()?,
+            iris: Mutex::new(None),
+            gaze: Mutex::new(None),
         })
+    }
+
+    pub fn iris(&self) -> ryface_vision::Result<Arc<IrisDetector>> {
+        let mut g = self.iris.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(m) = g.as_ref() {
+            return Ok(m.clone());
+        }
+        let m = Arc::new(IrisDetector::new()?);
+        *g = Some(m.clone());
+        Ok(m)
+    }
+
+    pub fn gaze(&self) -> ryface_vision::Result<Arc<GazeEstimator>> {
+        let mut g = self.gaze.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(m) = g.as_ref() {
+            return Ok(m.clone());
+        }
+        let m = Arc::new(GazeEstimator::new()?);
+        *g = Some(m.clone());
+        Ok(m)
     }
 }
 
@@ -47,10 +77,19 @@ pub struct Observation {
     /// Similarity to the enrolled templates, when matching.
     pub score: Option<f32>,
     pub liveness: Option<Sample>,
+    /// Attention measurement (eyes open + 3-D gaze + head yaw), when evaluated.
+    pub attention: Option<attention::Sample>,
+    /// Raw eye landmarks reading (used during enrolment to record an attention baseline).
+    #[serde(skip)]
+    pub eyes: Option<EyesReading>,
+    /// Raw 3-D gaze angle reading (used during enrolment to record an attention baseline).
+    #[serde(skip)]
+    pub gaze: Option<GazeReading>,
     #[serde(skip)]
     pub embedding: Option<Vec<f32>>,
     pub detect_ms: f32,
     pub embed_ms: f32,
+    pub attention_ms: f32,
 }
 
 /// Face position for overlays.
@@ -77,6 +116,14 @@ pub struct Tracker {
     prev: Option<(u32, Image)>,
     pub limits: Limits,
     pub reject_multiple: bool,
+    pub attention_mode: AttentionMode,
+    pub attention_thresholds: attention::Thresholds,
+    /// When set, run the attention model during verification only on frames scoring at
+    /// least this threshold (keeps non-matching frames free of extra inference cost).
+    pub attention_min_score: Option<f32>,
+    /// Always run the attention model on usable lit frames (used by `ryface test` and
+    /// `ryface enroll` so live eye/gaze readings are always visible).
+    pub always_measure_attention: bool,
 }
 
 pub fn frame_image(f: &Frame) -> Image {
@@ -103,6 +150,10 @@ impl Tracker {
             prev: None,
             limits: Limits::default(),
             reject_multiple: false,
+            attention_mode: AttentionMode::Off,
+            attention_thresholds: attention::effective(&crate::Config::defaults().attention, true),
+            attention_min_score: None,
+            always_measure_attention: false,
         }
     }
 
@@ -112,6 +163,19 @@ impl Tracker {
         engine: &Engine,
         frame: &Frame,
         templates: impl IntoIterator<Item = &'a [f32]>,
+    ) -> Observation {
+        let entries: Vec<(&[f32], Option<attention::Baseline>)> =
+            templates.into_iter().map(|e| (e, None)).collect();
+        self.observe_entries(engine, frame, &entries)
+    }
+
+    /// Analyses one frame against templates paired with their optional enrolled attention
+    /// baselines.
+    pub fn observe_entries(
+        &mut self,
+        engine: &Engine,
+        frame: &Frame,
+        templates: &[(&[f32], Option<attention::Baseline>)],
     ) -> Observation {
         let img = frame_image(frame);
         let prev = self.prev.take();
@@ -126,9 +190,13 @@ impl Tracker {
             metrics: None,
             score: None,
             liveness: None,
+            attention: None,
+            eyes: None,
+            gaze: None,
             embedding: None,
             detect_ms: 0.0,
             embed_ms: 0.0,
+            attention_ms: 0.0,
         };
         let t = Instant::now();
         let faces = engine.detector.detect(&img).unwrap_or_default();
@@ -172,12 +240,68 @@ impl Tracker {
                 obs.quality = Some(q);
                 // Unlit frames are poor for recognition: embed lit/unknown ones only.
                 if obs.light != Light::Unlit {
+                    let mut matched_baseline: Option<attention::Baseline> = None;
                     let t = Instant::now();
                     if let Ok(e) = engine.embedder.embed(&align_face(&img, &face.landmarks)) {
-                        obs.score = crate::matcher::best_score(&e, templates);
+                        if let Some((s, base)) = crate::matcher::best_match(&e, templates) {
+                            obs.score = Some(s);
+                            matched_baseline = base;
+                        }
                         obs.embedding = Some(e);
                     }
                     obs.embed_ms = t.elapsed().as_secs_f32() * 1000.0;
+
+                    let score_qualifies = match self.attention_min_score {
+                        Some(min_s) => obs.score.is_some_and(|s| s >= min_s),
+                        None => true,
+                    };
+                    let run_attention = self.always_measure_attention
+                        || (self.attention_mode != AttentionMode::Off && score_qualifies);
+                    if run_attention {
+                        let ta = Instant::now();
+                        if let Ok(iris) = engine.iris()
+                            && let Ok(eyes) = iris.inspect(&img, &face)
+                        {
+                            let base = matched_baseline
+                                .map(attention::Baseline::sanitised)
+                                .unwrap_or_default();
+                            let eyes_ok =
+                                eyes.min_openness() >= self.attention_thresholds.min_eyes_open;
+                            let yaw_ok = (q.yaw - base.head_yaw).abs()
+                                <= self.attention_thresholds.max_head_yaw;
+                            // During verification, skip the gaze network if eyes are already
+                            // closed or head is already turned away.
+                            let need_gaze = self.always_measure_attention
+                                || (self.attention_mode == AttentionMode::Gaze
+                                    && eyes_ok
+                                    && yaw_ok);
+                            let gaze = if need_gaze {
+                                engine.gaze().ok().and_then(|g| {
+                                    g.estimate(
+                                        &img,
+                                        &face,
+                                        q.yaw * attention::YAW_SCALE_DEG,
+                                        q.pitch * attention::PITCH_SCALE_DEG,
+                                    )
+                                    .ok()
+                                })
+                            } else {
+                                None
+                            };
+                            let sample = attention::evaluate(
+                                self.attention_mode,
+                                q.yaw,
+                                &eyes,
+                                gaze.as_ref(),
+                                matched_baseline.as_ref(),
+                                &self.attention_thresholds,
+                            );
+                            obs.attention = Some(sample);
+                            obs.eyes = Some(eyes);
+                            obs.gaze = gaze;
+                        }
+                        obs.attention_ms = ta.elapsed().as_secs_f32() * 1000.0;
+                    }
                 }
             }
         }
@@ -202,6 +326,7 @@ pub struct VerifyParams {
     pub threshold: f32,
     pub frames_required: usize,
     pub liveness: Thresholds,
+    pub attention: AttentionMode,
 }
 
 /// Result of a verification attempt.
@@ -214,6 +339,7 @@ pub struct Outcome {
     pub matched_frames: usize,
     pub frames: usize,
     pub liveness: Option<Verdict>,
+    pub attention: Option<attention::Sample>,
     pub duration_ms: u64,
 }
 
@@ -222,10 +348,16 @@ pub struct Outcome {
 pub struct Verifier {
     params: VerifyParams,
     start: Instant,
+    /// Matching frames that also passed attention (when enabled).
     matched: usize,
+    /// Frames that matched identity regardless of attention (used for spoof detection
+    /// and distinguishing inattention from a stranger).
+    matched_identity: usize,
     frames: usize,
     best: Option<f32>,
     live_samples: Vec<Sample>,
+    last_attention: Option<attention::Sample>,
+    inattentive_reason: Option<&'static str>,
 }
 
 impl Verifier {
@@ -234,9 +366,12 @@ impl Verifier {
             params,
             start: Instant::now(),
             matched: 0,
+            matched_identity: 0,
             frames: 0,
             best: None,
             live_samples: Vec::new(),
+            last_attention: None,
+            inattentive_reason: None,
         }
     }
 
@@ -248,6 +383,7 @@ impl Verifier {
             matched_frames: self.matched,
             frames: self.frames,
             liveness: liveness::judge(&self.live_samples, &self.params.liveness),
+            attention: self.last_attention,
             duration_ms: self.start.elapsed().as_millis() as u64,
         }
     }
@@ -259,22 +395,56 @@ impl Verifier {
         if let Some(s) = o.score {
             self.best = Some(self.best.map_or(s, |b| b.max(s)));
             if s >= self.params.threshold {
-                self.matched += 1;
+                self.matched_identity += 1;
+                if let Some(a) = o.attention {
+                    self.last_attention = Some(a);
+                }
+                if self.params.attention == AttentionMode::Off {
+                    self.matched += 1;
+                } else {
+                    match o.attention.map(|a| a.state) {
+                        Some(AttentionState::Ok) => {
+                            self.matched += 1;
+                        }
+                        Some(state) => {
+                            // Inattentive frame restarts the consecutive attentive streak so
+                            // scattered jitter frames while looking away cannot accumulate.
+                            self.matched = 0;
+                            self.inattentive_reason = Some(state.reason());
+                        }
+                        None => {
+                            // Fail closed when attention was required but not measured
+                            // (e.g. landmark runner error), without reporting a
+                            // misleading `eyes_closed` hint.
+                            self.matched = 0;
+                        }
+                    }
+                }
             }
+        }
+        if self.params.attention == AttentionMode::Gaze && o.reject == Some(Reject::NotFrontal) {
+            // Head turned beyond the quality gate breaks an attentive streak just like
+            // `AttentionState::HeadTurned` does.
+            self.matched = 0;
         }
         // Liveness only from frames whose face passed the quality gate.
         if let (Some(l), true) = (o.liveness, o.quality.is_some()) {
             self.live_samples.push(l);
         }
-        if self.matched >= self.params.frames_required {
-            match liveness::judge(&self.live_samples, &self.params.liveness) {
-                Some(v) if v.live => return Some(self.outcome(Decision::Match, "match")),
-                // Matched face but flat or non-emitting surface after extra samples.
-                Some(v) if v.samples >= self.params.liveness.min_samples + 2 => {
-                    return Some(self.outcome(Decision::Spoof, self.liveness_reason()));
-                }
-                _ => {}
-            }
+        if self.matched >= self.params.frames_required
+            && let Some(v) = liveness::judge(&self.live_samples, &self.params.liveness)
+            && v.live
+        {
+            return Some(self.outcome(Decision::Match, "match"));
+        }
+        // Matched face but flat or non-emitting surface after extra samples — reject as spoof
+        // even if eyes appear closed on a printed photo.
+        if self.matched_identity >= self.params.frames_required
+            && let Some(v) = liveness::judge(&self.live_samples, &self.params.liveness)
+            && !v.live
+            && v.samples >= self.params.liveness.min_samples + 2
+        {
+            return Some(self.outcome(Decision::Spoof, self.liveness_reason()));
         }
         None
     }
@@ -300,6 +470,20 @@ impl Verifier {
             let reason = self.liveness_reason();
             return self.outcome(Decision::Spoof, reason);
         }
+        // Only classify as spoof or attention failure once identity reached
+        // `frames_required`, so a single accidental frame above threshold cannot
+        // act as an identity oracle or downgrade a non-live attempt.
+        if self.matched_identity >= self.params.frames_required {
+            let live =
+                liveness::judge(&self.live_samples, &self.params.liveness).is_some_and(|v| v.live);
+            if !live {
+                let reason = self.liveness_reason();
+                return self.outcome(Decision::Spoof, reason);
+            }
+            if let Some(reason) = self.inattentive_reason {
+                return self.outcome(Decision::NoMatch, reason);
+            }
+        }
         let reason = if self.best.is_some() {
             "no_match"
         } else {
@@ -313,7 +497,11 @@ impl Verifier {
 mod tests {
     use super::*;
 
-    fn obs(score: Option<f32>, live: Option<Sample>) -> Observation {
+    fn obs_att(
+        score: Option<f32>,
+        live: Option<Sample>,
+        att: Option<AttentionState>,
+    ) -> Observation {
         Observation {
             sequence: 0,
             t_ms: 0,
@@ -331,10 +519,30 @@ mod tests {
             }),
             score,
             liveness: live,
+            attention: att.map(|state| attention::Sample {
+                state,
+                eyes_open: if state == AttentionState::EyesClosed {
+                    0.12
+                } else {
+                    0.34
+                },
+                left_open: 0.34,
+                right_open: 0.34,
+                gaze_yaw_deg: Some(0.0),
+                gaze_pitch_deg: Some(0.0),
+                head_yaw: 0.0,
+            }),
+            eyes: None,
+            gaze: None,
             embedding: None,
             detect_ms: 0.0,
             embed_ms: 0.0,
+            attention_ms: 0.0,
         }
+    }
+
+    fn obs(score: Option<f32>, live: Option<Sample>) -> Observation {
+        obs_att(score, live, None)
     }
 
     fn params() -> VerifyParams {
@@ -343,6 +551,14 @@ mod tests {
             threshold: 0.5,
             frames_required: 2,
             liveness: Thresholds::standard(),
+            attention: AttentionMode::Off,
+        }
+    }
+
+    fn gaze_params() -> VerifyParams {
+        VerifyParams {
+            attention: AttentionMode::Gaze,
+            ..params()
         }
     }
 
@@ -419,5 +635,167 @@ mod tests {
             assert!(v.push(&obs(Some(0.2), Some(LIVE))).is_none());
         }
         assert_eq!(v.finish().decision, ryface_proto::Decision::NoMatch);
+    }
+
+    #[test]
+    fn closed_eyes_block_match_and_report_reason() {
+        let mut v = Verifier::new(gaze_params());
+        for _ in 0..5 {
+            assert!(
+                v.push(&obs_att(
+                    Some(0.85),
+                    Some(LIVE),
+                    Some(AttentionState::EyesClosed)
+                ))
+                .is_none()
+            );
+        }
+        let out = v.finish();
+        assert_eq!(out.decision, ryface_proto::Decision::NoMatch);
+        assert_eq!(out.reason, "eyes_closed");
+    }
+
+    #[test]
+    fn single_frame_match_does_not_report_attention_reason() {
+        // Below `frames_required` (2), a single lucky frame must report `no_match` rather
+        // than leaking an attention failure reason (identity oracle).
+        let mut v = Verifier::new(gaze_params());
+        assert!(
+            v.push(&obs_att(
+                Some(0.60),
+                Some(LIVE),
+                Some(AttentionState::EyesClosed)
+            ))
+            .is_none()
+        );
+        assert!(v.push(&obs(Some(0.20), Some(LIVE))).is_none());
+        let out = v.finish();
+        assert_eq!(out.decision, ryface_proto::Decision::NoMatch);
+        assert_eq!(out.reason, "no_match");
+    }
+
+    #[test]
+    fn missing_attention_fails_closed_without_match() {
+        let mut v = Verifier::new(gaze_params());
+        for _ in 0..5 {
+            assert!(v.push(&obs_att(Some(0.95), Some(LIVE), None)).is_none());
+        }
+        let out = v.finish();
+        assert_eq!(out.decision, ryface_proto::Decision::NoMatch);
+        assert_eq!(out.reason, "no_match");
+    }
+
+    #[test]
+    fn not_frontal_resets_gaze_streak() {
+        let mut v = Verifier::new(gaze_params());
+        assert!(
+            v.push(&obs_att(Some(0.85), Some(LIVE), Some(AttentionState::Ok)))
+                .is_none()
+        );
+        let mut turned = obs(None, None);
+        turned.quality = None;
+        turned.reject = Some(Reject::NotFrontal);
+        assert!(v.push(&turned).is_none());
+        // Needs two fresh consecutive attentive frames after turning away.
+        assert!(
+            v.push(&obs_att(Some(0.85), Some(LIVE), Some(AttentionState::Ok)))
+                .is_none()
+        );
+        let out = v
+            .push(&obs_att(Some(0.85), Some(LIVE), Some(AttentionState::Ok)))
+            .expect("decided");
+        assert_eq!(out.decision, ryface_proto::Decision::Match);
+    }
+
+    #[test]
+    fn blink_restarts_run_then_recovers() {
+        let mut v = Verifier::new(gaze_params());
+        assert!(
+            v.push(&obs_att(Some(0.85), Some(LIVE), Some(AttentionState::Ok)))
+                .is_none()
+        );
+        // Blink resets the attentive streak.
+        assert!(
+            v.push(&obs_att(
+                Some(0.85),
+                Some(LIVE),
+                Some(AttentionState::EyesClosed)
+            ))
+            .is_none()
+        );
+        // One open frame is not enough yet (needs 2 after reset).
+        assert!(
+            v.push(&obs_att(Some(0.85), Some(LIVE), Some(AttentionState::Ok)))
+                .is_none()
+        );
+        let out = v
+            .push(&obs_att(Some(0.85), Some(LIVE), Some(AttentionState::Ok)))
+            .expect("decided");
+        assert_eq!(out.decision, ryface_proto::Decision::Match);
+    }
+
+    #[test]
+    fn looking_away_resets_streak_then_recovers() {
+        let mut v = Verifier::new(gaze_params());
+        assert!(
+            v.push(&obs_att(Some(0.85), Some(LIVE), Some(AttentionState::Ok)))
+                .is_none()
+        );
+        // Looking away restarts the streak so occasional boundary frames cannot accumulate.
+        assert!(
+            v.push(&obs_att(
+                Some(0.85),
+                Some(LIVE),
+                Some(AttentionState::LookingAway)
+            ))
+            .is_none()
+        );
+        assert!(
+            v.push(&obs_att(Some(0.85), Some(LIVE), Some(AttentionState::Ok)))
+                .is_none()
+        );
+        let out = v
+            .push(&obs_att(Some(0.85), Some(LIVE), Some(AttentionState::Ok)))
+            .expect("decided");
+        assert_eq!(out.decision, ryface_proto::Decision::Match);
+    }
+
+    #[test]
+    fn sustained_looking_away_and_head_turned_fail_cleanly() {
+        for (state, want) in [
+            (AttentionState::LookingAway, "looking_away"),
+            (AttentionState::HeadTurned, "head_turned"),
+        ] {
+            let mut v = Verifier::new(gaze_params());
+            for _ in 0..5 {
+                assert!(
+                    v.push(&obs_att(Some(0.85), Some(LIVE), Some(state)))
+                        .is_none()
+                );
+            }
+            let out = v.finish();
+            assert_eq!(out.decision, ryface_proto::Decision::NoMatch);
+            assert_eq!(out.reason, want);
+        }
+    }
+
+    #[test]
+    fn flat_photo_with_closed_eyes_is_still_spoof() {
+        let mut v = Verifier::new(gaze_params());
+        let mut out = None;
+        for _ in 0..8 {
+            if let Some(o) = v.push(&obs_att(
+                Some(0.85),
+                Some(FLAT),
+                Some(AttentionState::EyesClosed),
+            )) {
+                out = Some(o);
+                break;
+            }
+        }
+        assert_eq!(
+            out.expect("decided").decision,
+            ryface_proto::Decision::Spoof
+        );
     }
 }

@@ -10,6 +10,8 @@ use zbus::zvariant::Value;
 pub enum Answer {
     Match,
     NoMatch,
+    /// Face matched, but attention check failed (`eyes_closed`, `looking_away`, `head_turned`).
+    Inattentive(&'static str),
     Spoof,
     Unavailable(Unavailable),
 }
@@ -100,7 +102,17 @@ pub fn verify(
     };
     match result.as_str() {
         "match" => Answer::Match,
-        "no_match" | "cancelled" => Answer::NoMatch,
+        "no_match" => match serde_json::from_str::<serde_json::Value>(&details)
+            .ok()
+            .and_then(|d| d["reason"].as_str().map(str::to_string))
+            .as_deref()
+        {
+            Some("eyes_closed") => Answer::Inattentive("eyes_closed"),
+            Some("looking_away") => Answer::Inattentive("looking_away"),
+            Some("head_turned") => Answer::Inattentive("head_turned"),
+            _ => Answer::NoMatch,
+        },
+        "cancelled" => Answer::NoMatch,
         "spoof" => Answer::Spoof,
         _ => {
             let why = serde_json::from_str::<serde_json::Value>(&details)
