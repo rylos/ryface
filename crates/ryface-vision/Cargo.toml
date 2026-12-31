@@ -8,10 +8,19 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 
+[features]
+default = []
+# Optional ONNX Runtime CPU backend linked against system libonnxruntime.
+# Compatible with Landlock, seccomp, DevicePolicy=closed and MemoryDenyWriteExecute=yes.
+ort = ["dep:cc"]
+
 [dependencies]
 ryface-models.workspace = true
 thiserror.workspace = true
 tract-onnx = "0.23"
+
+[build-dependencies]
+cc = { version = "1", optional = true }
 
 [dev-dependencies]
 zune-jpeg = "0.5"

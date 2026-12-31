@@ -1565,6 +1565,7 @@ dependencies = [
 name = "ryface-vision"
 version = "1.0.0"
 dependencies = [
+ "cc",
  "ryface-models",
  "thiserror",
  "tract-onnx",

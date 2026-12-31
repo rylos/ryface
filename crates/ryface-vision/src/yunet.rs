@@ -1,9 +1,12 @@
 //! YuNet face detector (same pre- and post-processing as OpenCV's `FaceDetectorYN`).
 
+use crate::Result;
 use crate::image::Image;
-use crate::{Result, model_err};
+#[cfg(not(feature = "ort"))]
+use crate::model_err;
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+#[cfg(not(feature = "ort"))]
 use tract_onnx::prelude::*;
 
 /// A detected face in image coordinates.
@@ -28,10 +31,14 @@ impl Face {
     }
 }
 
+#[cfg(not(feature = "ort"))]
 type Plan = TypedRunnableModel;
+#[cfg(feature = "ort")]
+type Plan = crate::ort::OrtSession;
 
 /// YuNet detector; optimised plans are cached per input size.
 pub struct Detector {
+    #[cfg(not(feature = "ort"))]
     model: InferenceModel,
     plans: Mutex<HashMap<(usize, usize), Arc<Plan>>>,
     pub score_threshold: f32,
@@ -41,6 +48,7 @@ pub struct Detector {
 impl std::fmt::Debug for Detector {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Detector")
+            .field("backend", &crate::BACKEND)
             .field("score_threshold", &self.score_threshold)
             .finish()
     }
@@ -51,14 +59,18 @@ const STRIDES: [usize; 3] = [8, 16, 32];
 
 impl Detector {
     pub fn new() -> Result<Self> {
-        // The 2023mar export records 640x640 shapes for every tensor; drop them so the
-        // plan can be built for the camera's own resolution.
-        let model = tract_onnx::onnx()
-            .with_ignore_value_info(true)
-            .with_ignore_output_shapes(true)
-            .model_for_read(&mut std::io::Cursor::new(ryface_models::YUNET.bytes))
-            .map_err(model_err(MODEL))?;
+        #[cfg(not(feature = "ort"))]
+        let model = {
+            // The 2023mar export records 640x640 shapes for every tensor; drop them so the
+            // plan can be built for the camera's own resolution.
+            tract_onnx::onnx()
+                .with_ignore_value_info(true)
+                .with_ignore_output_shapes(true)
+                .model_for_read(&mut std::io::Cursor::new(ryface_models::YUNET.bytes))
+                .map_err(model_err(MODEL))?
+        };
         Ok(Self {
+            #[cfg(not(feature = "ort"))]
             model,
             plans: Mutex::new(HashMap::new()),
             score_threshold: 0.8,
@@ -71,6 +83,7 @@ impl Detector {
         if let Some(p) = plans.get(&(w, h)) {
             return Ok(p.clone());
         }
+        #[cfg(not(feature = "ort"))]
         let plan = self
             .model
             .clone()
@@ -78,6 +91,19 @@ impl Detector {
             .and_then(|m| m.into_optimized())
             .and_then(|m| m.into_runnable())
             .map_err(model_err(MODEL))?;
+        #[cfg(feature = "ort")]
+        let plan = {
+            let patched = crate::onnx_patch::patch_yunet_input_shape(
+                ryface_models::YUNET.bytes,
+                h as u64,
+                w as u64,
+            )
+            .ok_or_else(|| crate::Error::Model {
+                model: MODEL,
+                message: "failed to patch YuNet input shape".into(),
+            })?;
+            Arc::new(crate::ort::OrtSession::from_bytes(&patched, MODEL)?)
+        };
         plans.insert((w, h), plan.clone());
         Ok(plan)
     }
@@ -98,25 +124,39 @@ impl Detector {
                 input[2 * pw * ph + o] = p[0];
             }
         }
-        let tensor = Tensor::from_shape(&[1, 3, ph, pw], &input).map_err(model_err(MODEL))?;
-        let out = self
+        #[cfg(not(feature = "ort"))]
+        let outputs: Vec<Vec<f32>> = {
+            let tensor = Tensor::from_shape(&[1, 3, ph, pw], &input).map_err(model_err(MODEL))?;
+            let out = self
+                .plan(pw, ph)?
+                .run(tvec!(tensor.into()))
+                .map_err(model_err(MODEL))?;
+            let mut bufs = Vec::with_capacity(out.len());
+            for t in &out {
+                let v = t.try_as_plain_ram().map_err(model_err(MODEL))?;
+                bufs.push(v.as_slice::<f32>().map_err(model_err(MODEL))?.to_vec());
+            }
+            bufs
+        };
+        #[cfg(feature = "ort")]
+        let outputs: Vec<Vec<f32>> = self
             .plan(pw, ph)?
-            .run(tvec!(tensor.into()))
-            .map_err(model_err(MODEL))?;
-        if out.len() != 12 {
+            .run(&input, &[1, 3, ph as i64, pw as i64])?;
+        if outputs.len() != 12 {
             return Err(crate::Error::Model {
                 model: MODEL,
-                message: format!("expected 12 outputs, got {}", out.len()),
+                message: format!("expected 12 outputs, got {}", outputs.len()),
             });
         }
-        let view = |i: usize| -> Result<Vec<f32>> {
-            let v = out[i].try_as_plain_ram().map_err(model_err(MODEL))?;
-            Ok(v.as_slice::<f32>().map_err(model_err(MODEL))?.to_vec())
-        };
         let mut faces = Vec::new();
         for (si, &stride) in STRIDES.iter().enumerate() {
             let (cols, rows) = (pw / stride, ph / stride);
-            let (cls, obj, bbox, kps) = (view(si)?, view(si + 3)?, view(si + 6)?, view(si + 9)?);
+            let (cls, obj, bbox, kps) = (
+                &outputs[si],
+                &outputs[si + 3],
+                &outputs[si + 6],
+                &outputs[si + 9],
+            );
             if cls.len() < cols * rows
                 || bbox.len() < cols * rows * 4
                 || kps.len() < cols * rows * 10

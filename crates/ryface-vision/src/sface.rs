@@ -2,7 +2,10 @@
 
 use crate::align::ALIGNED_SIZE;
 use crate::image::Image;
-use crate::{Error, Result, model_err};
+#[cfg(not(feature = "ort"))]
+use crate::model_err;
+use crate::{Error, Result};
+#[cfg(not(feature = "ort"))]
 use tract_onnx::prelude::*;
 
 const MODEL: &str = "sface";
@@ -10,25 +13,43 @@ const MODEL: &str = "sface";
 pub const DIM: usize = 128;
 
 pub struct Embedder {
+    #[cfg(not(feature = "ort"))]
     plan: Arc<TypedRunnableModel>,
+    #[cfg(feature = "ort")]
+    session: crate::ort::OrtSession,
 }
 
 impl std::fmt::Debug for Embedder {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Embedder")
+        f.debug_struct("Embedder")
+            .field("backend", &crate::BACKEND)
+            .finish()
     }
 }
 
 impl Embedder {
     pub fn new() -> Result<Self> {
-        let s = ALIGNED_SIZE as usize;
-        let plan = tract_onnx::onnx()
-            .model_for_read(&mut std::io::Cursor::new(ryface_models::SFACE.bytes))
-            .and_then(|m| m.with_input_fact(0, f32::fact([1, 3, s, s]).into()))
-            .and_then(|m| m.into_optimized())
-            .and_then(|m| m.into_runnable())
-            .map_err(model_err(MODEL))?;
-        Ok(Self { plan })
+        #[cfg(not(feature = "ort"))]
+        {
+            let s = ALIGNED_SIZE as usize;
+            let plan = tract_onnx::onnx()
+                .model_for_read(&mut std::io::Cursor::new(ryface_models::SFACE.bytes))
+                .and_then(|m| m.with_input_fact(0, f32::fact([1, 3, s, s]).into()))
+                .and_then(|m| m.into_optimized())
+                .and_then(|m| m.into_runnable())
+                .map_err(model_err(MODEL))?;
+            Ok(Self { plan })
+        }
+        #[cfg(feature = "ort")]
+        {
+            let cleaned = crate::onnx_patch::strip_initializer_inputs(ryface_models::SFACE.bytes)
+                .ok_or_else(|| Error::Model {
+                model: MODEL,
+                message: "failed to clean SFace initializer inputs".into(),
+            })?;
+            let session = crate::ort::OrtSession::from_bytes(&cleaned, MODEL)?;
+            Ok(Self { session })
+        }
     }
 
     /// L2-normalised embedding of an aligned 112×112 crop.
@@ -47,20 +68,34 @@ impl Embedder {
                 }
             }
         }
-        let tensor = Tensor::from_shape(&[1, 3, s, s], &input).map_err(model_err(MODEL))?;
-        let out = self
-            .plan
-            .run(tvec!(tensor.into()))
-            .map_err(model_err(MODEL))?;
-        let view = out[0].try_as_plain_ram().map_err(model_err(MODEL))?;
-        let v = view.as_slice::<f32>().map_err(model_err(MODEL))?;
-        if v.len() != DIM {
+        #[cfg(not(feature = "ort"))]
+        let raw: Vec<f32> = {
+            let tensor = Tensor::from_shape(&[1, 3, s, s], &input).map_err(model_err(MODEL))?;
+            let out = self
+                .plan
+                .run(tvec!(tensor.into()))
+                .map_err(model_err(MODEL))?;
+            let view = out[0].try_as_plain_ram().map_err(model_err(MODEL))?;
+            view.as_slice::<f32>().map_err(model_err(MODEL))?.to_vec()
+        };
+        #[cfg(feature = "ort")]
+        let raw: Vec<f32> = {
+            let mut out = self.session.run(&input, &[1, 3, s as i64, s as i64])?;
+            if out.is_empty() {
+                return Err(Error::Model {
+                    model: MODEL,
+                    message: "model returned no outputs".into(),
+                });
+            }
+            out.swap_remove(0)
+        };
+        if raw.len() != DIM {
             return Err(Error::Model {
                 model: MODEL,
-                message: format!("embedding has {} values", v.len()),
+                message: format!("embedding has {} values", raw.len()),
             });
         }
-        let norm = v.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-12);
-        Ok(v.iter().map(|x| x / norm).collect())
+        let norm = raw.iter().map(|x| x * x).sum::<f32>().sqrt().max(1e-12);
+        Ok(raw.iter().map(|x| x / norm).collect())
     }
 }

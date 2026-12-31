@@ -8,6 +8,10 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 
+[features]
+default = []
+ort = ["ryface-core/ort", "ryface-vision/ort"]
+
 [dependencies]
 ryface-proto.workspace = true
 ryface-camera.workspace = true
