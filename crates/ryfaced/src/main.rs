@@ -90,12 +90,12 @@ fn main() -> ExitCode {
         env!("CARGO_PKG_VERSION"),
         if session { "session" } else { "system" }
     );
-    // Load the models now so the first verification does not pay for it.
+    // Load the models (and pre-build the detector plan) now so the first verification
+    // does not pay for it.
     let warm = st.clone();
-    std::thread::spawn(move || {
-        if let Err(e) = warm.engine() {
-            eprintln!("ryfaced: models: {e}");
-        }
+    std::thread::spawn(move || match warm.engine() {
+        Ok(engine) => warm.warm_detector(&engine),
+        Err(e) => eprintln!("ryfaced: models: {e}"),
     });
     loop {
         std::thread::sleep(Duration::from_secs(1));

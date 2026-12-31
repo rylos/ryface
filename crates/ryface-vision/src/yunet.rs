@@ -82,22 +82,24 @@ impl Detector {
         Ok(plan)
     }
 
+    /// Pre-builds and caches the optimised plan for a `width`×`height` frame so the first
+    /// `detect` call does not pay for graph optimisation.
+    pub fn warm(&self, width: u32, height: u32) -> Result<()> {
+        if width == 0 || height == 0 {
+            return Ok(());
+        }
+        let pw = ((width as usize).saturating_sub(1) / 32 + 1) * 32;
+        let ph = ((height as usize).saturating_sub(1) / 32 + 1) * 32;
+        let _ = self.plan(pw, ph)?;
+        Ok(())
+    }
+
     /// Detects faces, best score first.
     pub fn detect(&self, img: &Image) -> Result<Vec<Face>> {
         let (w, h) = (img.width as usize, img.height as usize);
         let pw = (w.saturating_sub(1) / 32 + 1) * 32;
         let ph = (h.saturating_sub(1) / 32 + 1) * 32;
-        // BGR planes, 0..255, zero padding right and bottom (as cv::dnn::blobFromImage).
-        let mut input = vec![0f32; 3 * pw * ph];
-        for y in 0..h {
-            for x in 0..w {
-                let p = img.rgb_at(x as i64, y as i64);
-                let o = y * pw + x;
-                input[o] = p[2];
-                input[pw * ph + o] = p[1];
-                input[2 * pw * ph + o] = p[0];
-            }
-        }
+        let input = pack_input(img, pw, ph);
         let tensor = Tensor::from_shape(&[1, 3, ph, pw], &input).map_err(model_err(MODEL))?;
         let out = self
             .plan(pw, ph)?
@@ -157,6 +159,36 @@ impl Detector {
     }
 }
 
+/// Packs an image into BGR NCHW f32 planes (0..255) padded with zeros to `pw`×`ph`.
+fn pack_input(img: &Image, pw: usize, ph: usize) -> Vec<f32> {
+    let (w, h) = (img.width as usize, img.height as usize);
+    let plane = pw * ph;
+    let mut input = vec![0f32; 3 * plane];
+    if img.channels == 1 {
+        for y in 0..h {
+            let src = &img.data[y * w..y * w + w];
+            let dst = &mut input[y * pw..y * pw + w];
+            for (d, &s) in dst.iter_mut().zip(src) {
+                *d = s as f32;
+            }
+        }
+        input.copy_within(0..plane, plane);
+        input.copy_within(0..plane, 2 * plane);
+    } else {
+        for y in 0..h {
+            let src = &img.data[y * w * 3..(y * w + w) * 3];
+            let base = y * pw;
+            for (x, p) in src.chunks_exact(3).enumerate() {
+                let o = base + x;
+                input[o] = p[2] as f32;
+                input[plane + o] = p[1] as f32;
+                input[2 * plane + o] = p[0] as f32;
+            }
+        }
+    }
+    input
+}
+
 fn iou(a: &[f32; 4], b: &[f32; 4]) -> f32 {
     let x1 = a[0].max(b[0]);
     let y1 = a[1].max(b[1]);
@@ -192,5 +224,14 @@ mod tests {
         let out = nms(vec![f(0.0, 0.9), f(1.0, 0.95), f(50.0, 0.8)], 0.3);
         assert_eq!(out.len(), 2);
         assert_eq!(out[0].score, 0.95);
+    }
+
+    #[test]
+    fn mono_input_matches_rgb() {
+        let data: Vec<u8> = (0..10 * 6).map(|i| (i * 7) as u8).collect();
+        let grey = Image::grey(10, 6, data.clone()).expect("grey");
+        let rgb_data: Vec<u8> = data.iter().flat_map(|&v| [v, v, v]).collect();
+        let rgb = Image::rgb(10, 6, rgb_data).expect("rgb");
+        assert_eq!(pack_input(&grey, 32, 32), pack_input(&rgb, 32, 32));
     }
 }

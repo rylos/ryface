@@ -169,6 +169,30 @@ impl State {
         Ok(e)
     }
 
+    /// Pre-builds the detector plan for the selected camera's capture size so the first
+    /// verification does not pay for lazy graph optimisation.
+    pub fn warm_detector(&self, engine: &Engine) {
+        let cfg = self.cfg();
+        let Ok(selector) = cfg.camera.device.parse::<ryface_camera::Selector>() else {
+            return;
+        };
+        let cams = ryface_camera::list();
+        let Some((_, w, h)) = selector
+            .resolve(&cams, cfg.camera.fallback_rgb)
+            .and_then(|c| c.preferred_mode())
+        else {
+            return;
+        };
+        let (w, h) = if (cfg.camera.rotate / 90) % 2 == 1 {
+            (h, w)
+        } else {
+            (w, h)
+        };
+        if let Err(e) = engine.detector.warm(w, h) {
+            eprintln!("ryfaced: detector warmup: {e}");
+        }
+    }
+
     fn camera_options(&self) -> Result<ryface_camera::OpenOptions, String> {
         let c = &self.cfg().camera;
         let emitter = if c.emitter == "none" {
@@ -528,7 +552,7 @@ impl State {
                 Err(e) => return Err(e.to_string()),
             };
             let o = tracker.observe(&engine, &frame, std::iter::empty());
-            if let (Some(l), true) = (o.liveness, o.quality.is_some()) {
+            if let Some(l) = o.usable_liveness() {
                 live.push(l);
             }
             // Emitter-off frames often show no face: do not flash "looking for your face".

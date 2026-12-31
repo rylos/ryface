@@ -74,12 +74,15 @@ const CHEEK_R: (usize, usize, usize, usize) = (14, 56, 30, 86);
 const CHEEK_L: (usize, usize, usize, usize) = (82, 56, 98, 86);
 const FACE: (usize, usize, usize, usize) = (20, 30, 92, 100);
 
-fn luma_crop(img: &Image, face: &Face) -> Vec<f32> {
-    let c = align_face(img, &face.landmarks);
+fn crop_luma(c: &Image) -> Vec<f32> {
     c.data
         .chunks_exact(3)
         .map(|p| (p[0] as f32 + p[1] as f32 + p[2] as f32) / 3.0)
         .collect()
+}
+
+fn luma_crop(img: &Image, face: &Face) -> Vec<f32> {
+    crop_luma(&align_face(img, &face.landmarks))
 }
 
 fn mean(map: &[f32], r: (usize, usize, usize, usize)) -> f32 {
@@ -96,12 +99,19 @@ fn mean(map: &[f32], r: (usize, usize, usize, usize)) -> f32 {
 /// Measures one lit/unlit pair. `face` was detected on the lit frame; the unlit frame is
 /// the adjacent one (≈33 ms apart), cropped with the same landmarks.
 pub fn sample(lit: &Image, unlit: &Image, face: &Face) -> Sample {
-    let l = luma_crop(lit, face);
-    let u = luma_crop(unlit, face);
+    sample_from_luma(&luma_crop(lit, face), &luma_crop(unlit, face))
+}
+
+/// Like [`sample`], reusing an already-aligned 112×112 RGB crop of the `lit` frame.
+pub fn sample_with_lit_crop(lit_aligned: &Image, unlit: &Image, face: &Face) -> Sample {
+    sample_from_luma(&crop_luma(lit_aligned), &luma_crop(unlit, face))
+}
+
+fn sample_from_luma(l: &[f32], u: &[f32]) -> Sample {
     // +4 keeps the ratio stable where the unlit frame is nearly black (dark room).
     let r: Vec<f32> = l
         .iter()
-        .zip(&u)
+        .zip(u)
         .map(|(a, b)| (a + 4.0) / (b + 4.0))
         .collect();
     let nose = mean(&r, NOSE);
