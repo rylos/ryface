@@ -238,7 +238,7 @@ impl Default for Sources {
 impl Sources {
     /// Existing files in the order they are applied.
     pub fn files(&self) -> Vec<PathBuf> {
-        let mut v: Vec<PathBuf> = [&self.vendor, &self.admin]
+        let mut v: Vec<PathBuf> = [&self.vendor, &self.calibration, &self.admin]
             .into_iter()
             .filter(|p| p.is_file())
             .cloned()
@@ -450,6 +450,34 @@ mod tests {
         .expect("valid");
         assert_eq!(c.quality.min_eye_distance, 16.0);
         assert_eq!(c.quality.min_sharpness, 4.0);
+    }
+
+    #[test]
+    fn load_reads_calibration_between_vendor_and_admin() {
+        let dir = std::env::temp_dir().join(format!("ryface-cfg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let vendor = dir.join("vendor.toml");
+        let calibration = dir.join("calibration.toml");
+        let admin = dir.join("admin.toml");
+        std::fs::write(&vendor, DEFAULTS).expect("vendor");
+        std::fs::write(
+            &calibration,
+            "[quality]\nmin_eye_distance = 35.0\nmin_sharpness = 6.5\n\n[calibration]\ncamera = \"cam\"\ndate = 1\neye_distance = 54.0\nsharpness = 13.0\nbrightness = 150.0\nsamples = 12\n",
+        )
+        .expect("calibration");
+        std::fs::write(&admin, "[quality]\nmin_sharpness = 4.0\n").expect("admin");
+        let sources = Sources {
+            vendor,
+            calibration,
+            admin,
+            dropin_dir: dir.join("config.d"),
+        };
+        let cfg = Config::load(&sources).expect("load");
+        assert!(cfg.calibration.is_some());
+        assert_eq!(cfg.quality.min_eye_distance, 35.0);
+        assert_eq!(cfg.quality.min_sharpness, 4.0);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
